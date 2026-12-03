@@ -7,10 +7,12 @@ from hydrastream.core.hydrastream_2d import (
     HydraStream2DModel,
     HydraStreamDenseSwiGLU,
     HydraStreamSwarmSwiGLU,
+    TALACausalSelfAttn,
 )
 
 __all__ = [
     "CausalSelfAttn",
+    "TALACausalSelfAttn",
     "HydraStreamDenseSwiGLU",
     "HydraStreamSwarmSwiGLU",
     "HydraBlock",

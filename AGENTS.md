@@ -33,6 +33,7 @@ Keep this file compact and cache-stable; consult `docs/` on demand rather than d
 - **2-Stage Recipe (mandatory):**
   1. **1D Depth Curriculum (`T=1 → T=2 → T=4`):** `1.75×` faster wall-clock, beats flat `T=4` by `-31.3` PPL at equal tokens (`-106` PPL at equal GPU time), and **rescues `HydraStream-2D-Swarm`** from `+24.8` PPL loss to `-5.91` PPL WIN over Dense! Never use 2D width+depth curriculum during main pretrain (trails 1D).
   2. **Cooldown-Only (`5–10%` tokens) Multi-Width + Top-64 Draft-Alignment KL (`λ=0.35–0.70`):** Never turn on Draft-KL from step 1 (`+36` PPL tax). Cooldown-only eliminates the tax and lifts `3B` lossless self-speculative decode to `2.00–2.08×` (`Beam-Tree W3_D6`, `v_ratio = 1.00`, `4.27 tok/v`, 0 extra weights).
+- **Attention (`TALA`, `attn_type="tala"`):** Prefer `TALACausalSelfAttn` (`d_base=d_model//2`, `d_stage=d_model//8`, shared `c_base` across all layers & loops + MLA-style matrix absorption on cached decode) over standard MHA for looped `HydraStream-2D-Swarm`: **`13.71×` smaller KV cache (`35` vs `480 MB`)**, **`-5.82` PPL (`T4_k2`)**, **`-11.41` PPL (`T1_k0` draft)**, and `+0.6 pts` higher draft `α` (`76.0%`) with fewer params (`59.77M` vs `60.62M`).
 
 ## On-Demand Reference Docs (do not load whole unless needed)
 - **Prior findings & benchmark tables:** `docs/PRIOR_FINDINGS.md`

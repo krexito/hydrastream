@@ -64,19 +64,99 @@ def test_routers_soft_hard_and_cosine_abstention() -> None:
 
 
 def test_hydrastream_2d_dense_and_swarm_core_invariance() -> None:
-    for arch in ("dense", "swarm"):
-        m = HydraStream2DModel(vocab_size=128, d_model=32, n_layers=2, n_heads=4, d_ff=64, max_len=32, arch=arch, n_agents=4, max_loops=2).eval()
-        idx = torch.randint(0, 128, (2, 8))
-        # At init, side_down / agent_down are zero -> mode_k=0 and mode_k=2 must match bit-exact!
-        with torch.no_grad():
-            o0, _ = m.forward_all_loops(idx, mode_k=0, n_loops=2)
-            o2, _ = m.forward_all_loops(idx, mode_k=2, n_loops=2)
-        assert torch.allclose(o0[-1], o2[-1], atol=1e-5)
+    for attn_type in ("mha", "tala"):
+        for arch in ("dense", "swarm"):
+            m = HydraStream2DModel(
+                vocab_size=128,
+                d_model=32,
+                n_layers=2,
+                n_heads=4,
+                d_ff=64,
+                max_len=32,
+                arch=arch,
+                n_agents=4,
+                max_loops=2,
+                attn_type=attn_type,
+            ).eval()
+            idx = torch.randint(0, 128, (2, 8))
+            # At init, side_down / agent_down are zero -> mode_k=0 and mode_k=2 must match bit-exact!
+            with torch.no_grad():
+                o0, _ = m.forward_all_loops(idx, mode_k=0, n_loops=2)
+                o2, _ = m.forward_all_loops(idx, mode_k=2, n_loops=2)
+            assert torch.allclose(o0[-1], o2[-1], atol=1e-5)
 
     phase, n_loops, ks, lr = depth_curriculum_schedule(0.92, base_lr=6e-4, max_loops=2)
     assert phase == "cooldown_kl" and n_loops == 2 and ks == (2, 1, 0) and lr < 6e-4
     kl = topk_draft_kl_loss(torch.randn(2, 4, 128), torch.randn(2, 4, 128), k=16)
     assert kl.ndim == 0 and float(kl.item()) >= 0.0
+
+
+def test_tala_kv_cache_equivalence_compression_and_width_invariance() -> None:
+    torch.manual_seed(42)
+    idx = torch.randint(0, 128, (2, 10))
+    for attn_type in ("mha", "tala"):
+        m = HydraStream2DModel(
+            vocab_size=128,
+            d_model=64,
+            n_layers=4,
+            n_heads=4,
+            d_ff=128,
+            max_len=32,
+            arch="swarm",
+            n_agents=4,
+            max_loops=4,
+            attn_type=attn_type,
+            tala_d_base=32,
+            tala_d_stage=8,
+        ).eval()
+        # Non-zero side/agent weights to verify KV cache invariance across widths
+        with torch.no_grad():
+            for blk in m.layers:
+                blk.mlp.agent_down.normal_(0.0, 0.02)
+            full_outs, _ = m.forward_all_loops(idx, mode_k=2, n_loops=4)
+
+            # Prefill 6 tokens + 1-token decode + 3-token speculative verify chunk
+            kv: dict[object, object] = {}
+            o_pre, _ = m.forward_all_loops(idx[:, :6], mode_k=2, n_loops=4, kv_state=kv, pos_offset=0)
+            o_dec, _ = m.forward_all_loops(idx[:, 6:7], mode_k=2, n_loops=4, kv_state=kv, pos_offset=6)
+            o_ver, _ = m.forward_all_loops(idx[:, 7:10], mode_k=2, n_loops=4, kv_state=kv, pos_offset=7)
+
+            cat_out = torch.cat([o_pre[-1], o_dec[-1], o_ver[-1]], dim=1)
+            assert torch.allclose(cat_out, full_outs[-1], atol=1e-4)
+
+            # Width invariance: KV cache built at mode_k=0 must be bit-exact to mode_k=2!
+            kv_w0: dict[object, object] = {}
+            m.forward_all_loops(idx, mode_k=0, n_loops=4, kv_state=kv_w0, pos_offset=0)
+            if attn_type == "tala":
+                assert torch.allclose(kv["c_base"], kv_w0["c_base"], atol=1e-5)  # type: ignore[arg-type]
+                assert torch.allclose(kv[(3, 3)], kv_w0[(3, 3)], atol=1e-5)  # type: ignore[arg-type]
+
+    # Measure real KV cache compression ratio at d_model=512, 6L x 4 loops
+    m_mha = HydraStream2DModel(
+        vocab_size=128, d_model=512, n_layers=6, n_heads=8, d_ff=1024, max_len=32,
+        arch="swarm", max_loops=4, attn_type="mha",
+    ).eval()
+    m_tala = HydraStream2DModel(
+        vocab_size=128, d_model=512, n_layers=6, n_heads=8, d_ff=1024, max_len=32,
+        arch="swarm", max_loops=4, attn_type="tala", tala_d_base=256, tala_d_stage=64,
+    ).eval()
+    kv_mha: dict[object, object] = {}
+    kv_tala: dict[object, object] = {}
+    with torch.no_grad():
+        m_mha.forward_all_loops(idx, mode_k=2, n_loops=4, kv_state=kv_mha)
+        m_tala.forward_all_loops(idx, mode_k=2, n_loops=4, kv_state=kv_tala)
+    ratio = HydraStream2DModel.kv_cache_nbytes(kv_mha) / HydraStream2DModel.kv_cache_nbytes(kv_tala)
+    assert ratio > 13.0, f"Expected >13x KV compression, got {ratio:.2f}x"
+
+    # Verify gradient flow through TALA base & stage projections
+    m_grad = HydraStream2DModel(
+        vocab_size=64, d_model=32, n_layers=2, n_heads=4, d_ff=64, max_len=16,
+        arch="swarm", max_loops=2, attn_type="tala",
+    )
+    outs, aux = m_grad.forward_all_loops(torch.randint(0, 64, (2, 8)), mode_k=2, n_loops=2)
+    (outs[-1].square().mean() + 0.01 * aux).backward()
+    assert m_grad.tala_base_proj is not None and m_grad.tala_base_proj.weight.grad is not None
+    assert m_grad.layers[0].attn.stage_proj.weight.grad is not None  # type: ignore[union-attr]
 
 
 def test_ttt_rsi_rewards_and_schedule() -> None:
