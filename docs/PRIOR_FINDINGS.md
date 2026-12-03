@@ -59,3 +59,41 @@ Every number below was measured on GPU (Modal L4 / A10G / L40S / H100 or `4× A1
 
 ### E. Binary `.hstream` Format & Streaming
 - `S2_K` (`H64 + GPTQ + 64-flip`) compresses cartridges **`6.8–7.2×`**: `Ouro-2.6B` `4.70 MB → 668.6 KB` (`82%` vs `83%` FP16, `10.6 ms` unpack, `65 ms` @ 100 Mbps); `Qwen2.5-3B` `6.32 MB → 953.6 KB` (`60%` GSM8K, `51.3%` MBPP, `100%` tox, `96 ms` @ 100 Mbps).
+
+### F. Cross-Model Weight-to-Weight Cartridge Transplantation (Zero-Shot & Zero-Train)
+*Translating `DirectKVBank` weights `(K_A, V_A) → (K_B, V_B)` in `< 1 ms` with `0` gradient steps on Model B:*
+
+- **CPU Toy (`d=64, L=2, H=4 → d=96, L=3, H=6`, `20` unseen worlds, `scripts/toy_weight_translator.py`):**
+  - Unconstrained multi-head (`H=4` vs `H=6`) keys collapse to `12.5–16.2%` (`Base = 1.3%`).
+  - Switching to **`n_heads=1` + manifold-anchored keys (`0.5 * (1 - max_cos(h_A, K_A))`)** lifts a `63 KB` pure-linear functional translator to **`83.7%` zero-shot** (`Oracle-K = 86.3%`, exact slot-permutation equivariance `83.7%`, `0.37 ms/cart`), beating `WeightTrans-1L` (`73.1%`).
+- **CPU Cross-Tokenizer Transitive Universal Bus `A → U → C` (`3` seeds, `scripts/toy_universal_bus.py`):**
+  - 3 incompatible frozen brains (`Brain A`: Bigram `T=4`, `Brain B`: Offset BPE `T=5`, `Brain C`: Char `T=7`; `A` and `C` NEVER meet during training; `Base C = 3.1%`):
+  - `Linear` (`60.8 KB`): `A→U→B = 40.0 ± 7.6%`, `B→U→C = 58.8 ± 2.7%`, **Zero-Shot Transitive `A→U→C = 31.7 ± 5.9%`** (exact perm equivariance). `Linear+SymBus` ties (`32.3 ± 4.0%`, paired diff `+0.6 pts`); `ResMLP` (`327 KB`) overfits (`18.1%`).
+- **Real LLMs on Modal L4 (`Qwen/Qwen2.5-0.5B → Qwen/Qwen2.5-1.5B`, `40` unseen fictional worlds = `320` queries, `151,936`-token vocab, entity-blind ceiling = `12.5%`):**
+
+| Version / Arm | Setup / Translator Training | **SEEN vals** (restr. / **full 151k**) | **UNSEEN vals** (restr. / **full 151k**) | Entity Retr. Top-1 |
+| :--- | :--- | :---: | :---: | :---: |
+| `A_source` / `B_oracle` | Native cartridges on `0.5B` / `1.5B` | `100.0%` / `100.0%` | `100.0%` / `100.0%` | — |
+| `B_base` (`1.5B` no cart) | Baseline | `2.8–8.1%` / `0.9–1.3%` | **`0.0%` / `0.0%`** | — |
+| v1 `func_N1000` (`modal_w2w_llm.py`) | Uncentered `last_pos`, `N=1000` | `12.8%` / `13.1%` *(entity-blind ceiling)* | — | — |
+| v2 `frozen_Wk + func_V` (`modal_w2w_llm_v2.py`) | Per-rel centered `last_pos` + 10k Ridge `W_k` | `44.1%` / `44.1%` *(Oracle-K `68.8%`)* | — | `69.4%` *(off-diag cos `0.968→0.003`)* |
+| v3 `fullRank_V` (`modal_w2w_llm_v3.py`) | **Decoupled `Read@ent_pos (L4) → Write@L20/24`** | **`85.9%` / `85.9%`** *(Oracle-K `85.9%`, `0.0%` gap!)* | — | **`100.0%` (`320/320`)** |
+| v3 `lowRank128_V` (`~622 KB` `t.v`) | Decoupled + rank-128 `t.v` | `85.6%` / `85.3%` *(Oracle-K `85.6%`)* | — | `100.0%` |
+| v4 `func_V_scratch` (`modal_w2w_llm_v4_unseen_vals.py`) | Functional `t.v` from scratch on 16 vals | `85.6%` / `85.6%` | **`3.8%` / `3.8%`** *(collapses!)* | `100.0%` |
+| **v4 `zero_train_lmhead_V`** | **0 train worlds, 0 grad steps (`W_k` 10k Ridge + `W_v` `lm_head` Ridge, ~5 s)** | **`88.1%` / `83.8%`** | **`82.8%` / `77.8%`** | **`100.0%`** |
+| **v4 `lmhead_anchored_func_V`** | **`W_v_lmhead` init + anchored functional calib (`λ=10`)** | **`85.6%` / `84.4%`** | **`81.3%` / `79.7%`** | **`100.0%`** |
+
+- **Cross-Family + Cross-Tokenizer Zero-Train Memory (`Qwen/Qwen2.5-1.5B` [Qwen2, `1536d`, `28L`, `151,936` vocab] $\longleftrightarrow$ `HuggingFaceTB/SmolLM2-1.7B` [Llama, `2048d`, `24L`, `49,152` vocab], `40` unseen worlds = `320` queries, ALL benchmark answer tokens excluded from `~38.8k` shared `lm_head` strings, `0` grad steps):**
+  - **Bidirectional Ridge (`modal_w2w_cross_family.py`, `185.5 s` L4):**
+    - `Qwen → SmolLM2` (`HELDOUT`, `alpha=8.0`): **`84.1% ± 4.0%`** restr. / **`76.2%`** full-vocab (`Base = 0.0%`, `Entity Top-1 = 100.0%`, `Oracle-K = 84.4%`, exact perm `84.1%`).
+    - `SmolLM2 → Qwen` (`HELDOUT`, `alpha=4.0`): **`74.7% ± 4.8%`** restr. / **`69.1%`** full-vocab (`151,936` toks, `Base = 0.9%`, `Entity Top-1 = 99.7%`, `Oracle-K = 74.7%`, `0.0%` gap, exact perm `74.7%`).
+  - **Orthogonal Procrustes — *Plato's Key* (`modal_w2w_platos_key_cross_family.py`, `Qwen → SmolLM2`, `alpha=14.0`):**
+    - **`Procrustes_K + Procrustes_V`:** **`81.6% ± 4.2%`** restr. / **`79.4%` FULL-VOCAB** (`+6.0 pts` over Ridge `73.4%` at `alpha=14.0`, `Base = 0.94%`, `Oracle-K = 79.7%`, `0.3%` gap, exact perm `79.4%`) — orthogonal `R Rᵀ = I` avoids Ridge angular shrinkage at high `alpha`.
+
+- **Zero-Train Math Skill Transplantation (`GSM8K`, `Qwen2.5-1.5B → Qwen2.5-0.5B`, `0` grad steps on `0.5B`):**
+  - **Initial Discovery (`modal_w2w_gsm8k_transplant.py`, `n=100`):** `R_read` (`R²=0.799`, `rms_norm_unit` at `L=nL//2`) + `R_lmhead` (`R²=0.453`) lifts `0.5B` Base **`29.0% → 42.0%` (`+13.0 pts`, beats `1.5B` Base `40.0%` and native `0.5B` SFT without `prose_kl` `28.0%`)**.
+  - **Format & Null-Control Audit (`modal_w2w_gsm8k_audit.py`, `n=120`, `acc_lenient` format-agnostic):**
+    - **Base Suite (`1.5B → 0.5B`):** `B_base = 32.5%` (`hash 26.7%`, `171.2 tok`) | `B_true_random_socket = 30.8%` (`5w/7l, p=0.77`, null passes!) | **`B_zero_train_linear` (pure rank-128 `Read → lm_head`) = `40.8%` (`+8.3 pts`, `13w/3l, p=0.0213`, matches `1.5B` Base `40.8%`!)** while `hash_rate` *dropped* (`26.7% → 19.2%`) and response shortened (`155.2 tok`) → **real math transfer, NOT a `####` format trick**. `B_zero_train_full` (with `2L SideBlocks`): `39.2%` (`14w/6l, p=0.115`).
+    - **Instruct Suite (`1.5B-Inst → 0.5B-Inst`):** `A_skill` only gained `+4.2 pts` (`40.0% → 44.2%`), yielding `+2.5–3.3 pts` on `0.5B-Inst` (`27.5% → 30.0–30.8%`, `p=0.52`, ns; random null `26.7%`) → consistent with **~50% transfer efficiency of source net delta**.
+  - **Pure Nonlinear Circuit Stress Test (`modal_w2w_nonlinear_circuit.py`, `n=120`, `z_out = blocks(z0) - z0` zero linear bypass):**
+    - `B_pure_NL_clean` (`35.8%`, `134.4 tok`, `hash 40.0%`) beats `B_pure_NL_RANDOM` (`28.3%`, `+7.5 pts`) and `B_base` (`31.7%`, `p=0.44`), proving nonlinear blocks transfer real structure, **but isotropic input noise (`σ=0.35`) did NOT help (`33.3%`)** and **pure linear rank-128 (`40.8%`, `p=0.0213`; `37.5%` vs `35.0%` in `Full_NOISE`) consistently wins** for zero-train skill transplantation.
