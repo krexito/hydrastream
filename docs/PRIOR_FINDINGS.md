@@ -13,7 +13,7 @@ Every number below was measured on GPU (Modal L4 / A10G / L40S / H100 or `4× A1
 | **Cooldown-Only Top-64 Draft KL** | `42.6M` + `3B` L4 HW | Eliminates `+36` PPL tax (`213.8` vs `213.7`), lifts `α +10 pts` (`65.9%`), **`2.003×` (`70.7 tok/s`)** at 3B L4 | **POSITIVE** (NEVER enable Draft-KL from step 1) |
 | **Native `50% T=1` Beam-Tree Self-Spec** | `42.6M` + `3B` L4 HW | `tree_W3_D6` (`M=19`, 0 extra weights): **`4.27 tok/v` (`+14–18%`)**, **`v_ratio = 1.00`** -> **`2.082×` (`73.5 tok/s`)** | **POSITIVE** (context-blind 1L UBTree head caps at `1.88 tok/v`: needs KV attention) |
 | **Curriculum + Late Cooldown Rescues `Swarm`** | `K=4 top-2`, A10 | Flips flat `+24.8` PPL loss (`153.1`) into **`-5.91` PPL WIN over Dense `128.3`** (`122.4` PPL, `2.73×` faster) | **POSITIVE** |
-| **`4× A100` Multi-GPU Scale-Up (`Dense 114M` vs `Swarm 143M`)** | `8L×T=2`, `48 min`/arm | Both hit **ARC `36%`** & **`0.0` core diff**; Swarm auto-specializes without labels (`L7` A0 `40.9%` Edu vs `2.7%` Code) | **POSITIVE** (v2 DDP adds time-aware Curriculum + Cooldown) |
+| **`4× A100` Multi-GPU Scale-Up (`Dense 114M` vs `Swarm 143M`)** | `8L×T=2`, v1 `48m` + v2 `+75m` + KL | Code PPL **`3.845` Swarm beats Dense `3.851` w/ `-19%` tok**; ARC-E **`39.8/39.9%`**, Hella `34.5/31.8%`, BoolQ **`58.8/52.4%`** (>GPT-2 Small); Swarm `T1→T4` extrap `38.7→41.3%`; Self-Spec **`1.60×`/`2.36×`**; `0.0` core diff | **POSITIVE** |
 | **`2.7B` `HydraStream-2D` H100 Pretrain Bench** | `1× H100`, `bs=4, L=2048` | Liger + FusedCE + compile: **`29,083 tok/s` (`459 TFLOP/s`, `1.44×`)**, **`28.1 GB` VRAM (`-48%` vs dense `54.5 GB`)** | **POSITIVE** (`54B` Chinchilla `~1.7d` on `8× H100` w/ Curriculum) |
 | **3-Stream `HydraStream-2D` Library Bus (`h+z_base+z_lib`)** | Modal L4 | `CosineTopKRouter` + isolated books (`~10s` each) cut PPL **`7.28×` code** (`100%`) & **`3.28×` math** (`97.9%`) | **POSITIVE** |
 | **Carved `HydraStream-2D` (`4L×T=2`)** | `42.6M`, A10G | **NEGATIVE at small scale** (`0%` carved at `λ=0.04`, soft gating hurt PPL `130.1` vs `128.3`) | **NEGATIVE** (save Carving for `>=12L` or cartridges) |
@@ -40,7 +40,11 @@ Every number below was measured on GPU (Modal L4 / A10G / L40S / H100 or `4× A1
 ### C. `TTT-HydraStream` & `TTT-HydraStream-RSI` (Label-Free On-The-Fly Compilation)
 - **Single-Round `TTT-HydraStream` (`Qwen2.5-3B`, `0` labels, `0` verifier, L40S):** `24` unlabeled GSM8K (`maj@8`, `69.6%` noisy pseudo-labels, **`10.18 s` updates** / `52.1 s` total, `6.25 MB`, `16.86 GB`) lifts held-out `n=40` `1×` greedy **`27.5% → 67.5%` (`+40.0 pts` CI `[+22.5, +57.5]`, `17w/1l`)**, beating `Base maj@8` (`55.0%`, `+12.5`) **`4.53×` faster**.
 - **3-Gen Online `TTT-HydraStream-RSI` (`Qwen2.5-3B`, `0` labels, `n=60` held-out):** Monotonic **`30.0% → 48.3% → 51.7% → 53.3%`** (`+23.3` vs Base, `+21.7` vs `maj@8` `4.51×` faster), zero collapse, unanimous `8/8` self-curriculum `3 → 7 → 8`, unrouted Wiki `13.02 → 13.40`.
-- **Ouro-2.6B `TTT-RSI` (`0` labels, filtered consensus):** GSM8K **`40.0% → 71.7%`**; MATH-500 **`8.8% → 17.5% → 27.5% → 31.25%`** (`32/32 = 100%` pseudo-acc, `4.7 MB`).
+- **Ouro-2.6B `TTT-RSI` (`0` labels, L40S):**
+  - **Collapse rule (`NEGATIVE`):** `min_cons=2` + `lr=3e-4` collapsed (`40% → 5% → 0%`, Wiki `15.9→32.5`).
+  - **`v2_safe` (`min_cons=5`, `lr=8e-5`):** GSM8K **`40.0% → 65.0% → 68.3% → 71.7%`** (`+31.7`, `+13.3` vs `maj@8` `4.16×` faster, Wiki `+0.03`); MATH-500 **`8.8% → 17.5% → 27.5% → 31.25%`** (`3.57×`, `32/32 = 100%` pseudo-acc, `5.47×` faster than `maj@8`, **beats `7B` Teacher SFT `15.0%` by `>2×`** — overfit SFT kills exploration: `Distill+TTT 12.5%`).
+  - **Python Code (`MBPP`, `0` tests, functional consensus):** **`70.0% → 75.0%`** `pass@1` (`+5.0`, CI `[+1.25,+10]`, `4w/0l`, beats `maj@8` `71.25%` `5.02×` faster, Wiki `+0.05`; saturates Gen 2–3 `72.5%`).
+- **3rd Family `Llama-3.2-3B-Instruct` `TTT-RSI` on `MATH-500` (`8.27 MB`, `0` labels, L40S):** **`25.0% → 28.8% → 31.25%`** (`+6.25`, `6w/1l`, `35/37 = 94.6%` pseudo-acc, `19.3 s` upd, Wiki `20.5→21.1`).
 
 ### D. `HydraStream-Vault` & `Multi-Vault Composition` (Plug-in Knowledge Memory on `Ouro-2.6B`)
 *All trained ONLY on 1-hop atomic facts of a 100% fictional world (`24` artifacts, `8` cities, `Base = 0.0%` on all 4 tiers; ZERO multi-hop or arithmetic in training!):*
