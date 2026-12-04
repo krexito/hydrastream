@@ -40,14 +40,16 @@ def main() -> None:
     vocab_size = int(tok.vocab_size)
     print(f"Tokenizer={args.tokenizer} | vocab={vocab_size} | eos={eos_id}", flush=True)
 
-    # Reasoning-First 40/30/30 mixture (all open, streaming, no gated repos):
-    # - 40% Code: Python / multi-lang clean code (`codeparrot/github-code-clean` or `bigcode/starcoderdata` fallback)
-    # - 30% Math: `HuggingFaceTB/finemath` (`finemath-4plus`)
-    # - 30% Edu : `HuggingFaceFW/fineweb-edu` (`sample-100BT`)
+    # Reasoning-First 35/25/20/20 mixture (all open, streaming, no gated repos):
+    # - 35% Code     : `common-pile/stackv2_edu_filtered`
+    # - 25% Math     : `HuggingFaceTB/finemath` (`finemath-4plus`)
+    # - 20% Textbooks: `HuggingFaceTB/smollm-corpus` (`cosmopedia-v2`, step-by-step synthetic textbooks)
+    # - 20% Edu      : `HuggingFaceFW/fineweb-edu` (`sample-100BT`)
     sources = [
-        ("code", 0.40, lambda: load_dataset("common-pile/stackv2_edu_filtered", split="train", streaming=True), "text"),
-        ("math", 0.30, lambda: load_dataset("HuggingFaceTB/finemath", "finemath-4plus", split="train", streaming=True), "text"),
-        ("edu",  0.30, lambda: load_dataset("HuggingFaceFW/fineweb-edu", "sample-100BT", split="train", streaming=True), "text"),
+        ("code", 0.35, lambda: load_dataset("common-pile/stackv2_edu_filtered", split="train", streaming=True), "text"),
+        ("math", 0.25, lambda: load_dataset("HuggingFaceTB/finemath", "finemath-4plus", split="train", streaming=True), "text"),
+        ("cosmo", 0.20, lambda: load_dataset("HuggingFaceTB/smollm-corpus", "cosmopedia-v2", split="train", streaming=True), "text"),
+        ("edu",  0.20, lambda: load_dataset("HuggingFaceFW/fineweb-edu", "sample-100BT", split="train", streaming=True), "text"),
     ]
 
     iters = {}
