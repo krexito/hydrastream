@@ -94,6 +94,9 @@ Every number below was measured on GPU (Modal L4 / A10G / L40S / H100 or `4× A1
     - `SmolLM2 → Qwen` (`HELDOUT`, `alpha=4.0`): **`74.7% ± 4.8%`** restr. / **`69.1%`** full-vocab (`151,936` toks, `Base = 0.9%`, `Entity Top-1 = 99.7%`, `Oracle-K = 74.7%`, `0.0%` gap, exact perm `74.7%`).
   - **Orthogonal Procrustes — *Plato's Key* (`modal_w2w_platos_key_cross_family.py`, `Qwen → SmolLM2`, `alpha=14.0`):**
     - **`Procrustes_K + Procrustes_V`:** **`81.6% ± 4.2%`** restr. / **`79.4%` FULL-VOCAB** (`+6.0 pts` over Ridge `73.4%` at `alpha=14.0`, `Base = 0.94%`, `Oracle-K = 79.7%`, `0.3%` gap, exact perm `79.4%`) — orthogonal `R Rᵀ = I` avoids Ridge angular shrinkage at high `alpha`.
+  - **Real 3-LLM Zero-Train Universal Bus `A → [Hub B] → C` (`modal_w2w_universal_bus_3llm.py`, `Qwen2.5-1.5B` [BPE `151k`] → Hub `SmolLM2-1.7B` [BPE `49k`] → `TinyLlama-1.1B` [SentencePiece `32k`], `315.7 s` L4, A & C NEVER meet, test answers excluded from all `lm_head` fits):**
+    - **Unseen Entity Retrieval Top-1:** `A→B = 100.0%`, `B→C = 100.0%`, **`TRANSITIVE A→B→C = 100.0%` (`320/320`)**.
+    - **Zero-Shot Transitive `A→B→C` (`TinyLlama Base = 0.0%` full-vocab / `9.4%` restr.):** **Ridge `83.8% ± 4.0%` restr. / `63.1%` FULL-VOCAB** (`99.3%` of direct `A→C` restr. `84.4%` and `90.6%` of direct full-vocab `69.7%`!); Procrustes direct `A→C = 84.7%` / **`77.8%` full-vocab (`+8.1 pts` over Ridge!)**, transitive Procrustes `83.4%` / `48.1%` (hit lower grid bound `alpha=1.0`, needs `<1.0` auto-scale). Exact slot-permutation equivariance (`0.0%` diff) on all arms.
 
 - **Zero-Train Math Skill Transplantation (`GSM8K`, `Qwen2.5-1.5B → Qwen2.5-0.5B`, `0` grad steps on `0.5B`):**
   - **Initial Discovery (`modal_w2w_gsm8k_transplant.py`, `n=100`):** `R_read` (`R²=0.799`, `rms_norm_unit` at `L=nL//2`) + `R_lmhead` (`R²=0.453`) lifts `0.5B` Base **`29.0% → 42.0%` (`+13.0 pts`, beats `1.5B` Base `40.0%` and native `0.5B` SFT without `prose_kl` `28.0%`)**.
