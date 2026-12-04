@@ -42,6 +42,21 @@ from hydrastream.core import HydraStream2DModel, topk_draft_kl_loss
 
 
 PRESETS = {
+    "300m": dict(
+        vocab_size=151936,
+        d_model=1024,
+        n_layers=8,
+        n_heads=8,
+        d_ff=4096,
+        n_agents=4,
+        max_loops=4,
+        attn_type="tala",
+        tala_d_base=512,
+        tala_d_stage=128,
+        use_rope=True,
+        d_rope=32,
+        rope_theta=500000.0,
+    ),
     "700m": dict(
         vocab_size=151936,
         d_model=1536,
@@ -253,6 +268,7 @@ def save_ckpt(path: str, model: HydraStream2DModel, opt: torch.optim.Optimizer, 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--preset", choices=list(PRESETS.keys()), default="700m")
+    ap.add_argument("--arch", choices=["swarm", "dense"], default="swarm", help="MLP architecture: 'dense' is 100% nn.Linear (full FP8 on B300)")
     ap.add_argument("--data-dir", type=str, default="")
     ap.add_argument("--synthetic", action="store_true", help="Use random tokens for smoke/benchmarking")
     ap.add_argument("--out-dir", type=str, required=True)
@@ -295,11 +311,11 @@ def main() -> None:
     vocab_size = int(cfg["vocab_size"])
 
     torch.manual_seed(42 + rank)
-    raw_model = HydraStream2DModel(arch="swarm", **cfg).to(device)
+    raw_model = HydraStream2DModel(arch=args.arch, **cfg).to(device)
     n_params = sum(p.numel() for p in raw_model.parameters())
     global_toks_per_step = world_size * args.micro_bs * args.grad_accum * args.seq_len
     log(
-        f"HydraStream-2D-Swarm ({args.preset}) | params={n_params:,} ({n_params / 1e6:.1f}M) | "
+        f"HydraStream-2D-{args.arch.capitalize()} ({args.preset}) | params={n_params:,} ({n_params / 1e6:.1f}M) | "
         f"kv_elems/tok={raw_model.kv_cache_elements_per_token(4)} | world={world_size} | "
         f"global_bs={global_toks_per_step:,} tok/step | device={device}"
     )
