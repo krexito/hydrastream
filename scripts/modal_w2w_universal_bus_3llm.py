@@ -205,7 +205,7 @@ def run(
     map_b = build_canon_tok_map(tok_b, m_b.lm_head.weight.shape[0])
     map_c = build_canon_tok_map(tok_c, m_c.lm_head.weight.shape[0])
 
-    def fit_lm_pair(mp1, m1, mp2, m2, tag: str):
+    def fit_lm_pair(mp1, m1, mp2, m2, tag: str, shuf_seed: int):
         shared = sorted(s for s in (set(mp1.keys()) & set(mp2.keys())) if s not in answer_strings)
         i1 = torch.tensor([mp1[s] for s in shared], device=dev)
         i2 = torch.tensor([mp2[s] for s in shared], device=dev)
@@ -214,12 +214,17 @@ def run(
         E1c, E2c = E1 - E1.mean(0), E2 - E2.mean(0)
         W_ridge = solve_ridge(E1c, E2c, reg_scale=1e-2)
         W_proc = solve_procrustes(E1c, E2c)
+        # Shuffled-pairs basis control: identical marginals, spectrum, and solver, permuted (X_i, Y_{pi(i)})
+        g = torch.Generator(device=dev).manual_seed(shuf_seed)
+        perm = torch.randperm(E2c.shape[0], device=dev, generator=g)
+        W_ridge_shuf = solve_ridge(E1c, E2c[perm], reg_scale=1e-2)
+        W_proc_shuf = solve_procrustes(E1c, E2c[perm])
         log(f"  [lm_head {tag}] shared_heldout={len(shared)}")
-        return W_ridge, W_proc, len(shared)
+        return W_ridge, W_proc, W_ridge_shuf, W_proc_shuf, len(shared)
 
-    Wv_ab_r, Wv_ab_p, n_sh_ab = fit_lm_pair(map_a, m_a, map_b, m_b, "A->B (Qwen->SmolLM2)")
-    Wv_bc_r, Wv_bc_p, n_sh_bc = fit_lm_pair(map_b, m_b, map_c, m_c, "B->C (SmolLM2->TinyLlama)")
-    Wv_ac_r, Wv_ac_p, n_sh_ac = fit_lm_pair(map_a, m_a, map_c, m_c, "A->C direct oracle")
+    Wv_ab_r, Wv_ab_p, Wv_ab_r_shuf, Wv_ab_p_shuf, n_sh_ab = fit_lm_pair(map_a, m_a, map_b, m_b, "A->B (Qwen->SmolLM2)", 901)
+    Wv_bc_r, Wv_bc_p, Wv_bc_r_shuf, Wv_bc_p_shuf, n_sh_bc = fit_lm_pair(map_b, m_b, map_c, m_c, "B->C (SmolLM2->TinyLlama)", 902)
+    Wv_ac_r, Wv_ac_p, Wv_ac_r_shuf, Wv_ac_p_shuf, n_sh_ac = fit_lm_pair(map_a, m_a, map_c, m_c, "A->C direct oracle", 903)
 
     # ---------------- Strictly Disjoint Name Pools (Pool1 for A->B, Pool2 for B->C, Cal, Test) ----------------
     rng = random.Random(7070)
@@ -291,6 +296,9 @@ def run(
     Qa_p1, Qb_p1 = Ha_p1 - mu_a[p1_rels], Hb_p1 - mu_b1[p1_rels]
     Wk_ab_r = solve_ridge(Qa_p1, Qb_p1, reg_scale=1e-2)
     Wk_ab_p = solve_procrustes(Qa_p1, Qb_p1)
+    perm_p1 = torch.randperm(Qb_p1.shape[0], device=dev, generator=torch.Generator(device=dev).manual_seed(911))
+    Wk_ab_r_shuf = solve_ridge(Qa_p1, Qb_p1[perm_p1], reg_scale=1e-2)
+    Wk_ab_p_shuf = solve_procrustes(Qa_p1, Qb_p1[perm_p1])
 
     # Pool 2: B -> C ONLY (disjoint from Pool 1! Model A NEVER touches Pool 2!)
     p2_items = [(n, i % len(RELATIONS)) for i, n in enumerate(pool2_names)]
@@ -302,6 +310,9 @@ def run(
     Qb_p2, Qc_p2 = Hb_p2 - mu_b2[p2_rels], Hc_p2 - mu_c[p2_rels]
     Wk_bc_r = solve_ridge(Qb_p2, Qc_p2, reg_scale=1e-2)
     Wk_bc_p = solve_procrustes(Qb_p2, Qc_p2)
+    perm_p2 = torch.randperm(Qc_p2.shape[0], device=dev, generator=torch.Generator(device=dev).manual_seed(912))
+    Wk_bc_r_shuf = solve_ridge(Qb_p2, Qc_p2[perm_p2], reg_scale=1e-2)
+    Wk_bc_p_shuf = solve_procrustes(Qb_p2, Qc_p2[perm_p2])
 
     # Direct Oracle A -> C (on Pool 1 for comparison)
     Hc_p1 = extract_ent_h(m_c, p1_items, tok_c, L_read_c)
@@ -325,6 +336,8 @@ def run(
         "B_to_C_proc": ret_top1(te_Qb, Wk_bc_p, te_Qc),
         "TRANSITIVE_A_B_C_proc": ret_top1(te_Qa, Wk_ab_p @ Wk_bc_p, te_Qc),
         "TRANSITIVE_A_B_C_ridge": ret_top1(te_Qa, Wk_ab_r @ Wk_bc_r, te_Qc),
+        "TRANSITIVE_A_B_C_proc_SHUFFLED_BASIS": ret_top1(te_Qa, Wk_ab_p_shuf @ Wk_bc_p_shuf, te_Qc),
+        "TRANSITIVE_A_B_C_ridge_SHUFFLED_BASIS": ret_top1(te_Qa, Wk_ab_r_shuf @ Wk_bc_r_shuf, te_Qc),
         "DIRECT_A_C_proc": ret_top1(te_Qa, Wk_ac_p, te_Qc),
     }
     log(f"[UNSEEN Entity Retrieval Top-1] { {k: round(100*v, 1) for k, v in ret_stats.items()} }")
@@ -415,16 +428,16 @@ def run(
         return accs(last_logits(model, inj, flat(d["ids"]), flat(d["am"]), flat(d["last"]), flat(d["epos"]), flat(d["rel"]), K, V), d)
 
     def eval_hop(name: str, dst_m, dst_inj, cal_K, cal_V, cal_d, te_K, te_V, te_d, Wk, Wv) -> dict:
-        best_a, best_cal = 1.0, -1.0
-        for a in (1.0, 2.0, 3.0, 5.0, 8.0, 12.0, 16.0, 24.0):
-            r_c, _ = eval_on(dst_m, dst_inj, cal_d, cal_K @ Wk, (cal_V @ Wv) * a)
-            if r_c > best_cal:
-                best_cal, best_a = r_c, a
+        best_a, best_cal = 1.0, (-1.0, -1.0)
+        for a in (0.15, 0.25, 0.4, 0.6, 0.8, 1.0, 1.5, 2.0, 3.0, 5.0, 8.0, 12.0, 16.0, 24.0):
+            r_c, f_c = eval_on(dst_m, dst_inj, cal_d, cal_K @ Wk, (cal_V @ Wv) * a)
+            if (r_c, f_c) > best_cal:
+                best_cal, best_a = (r_c, f_c), a
         r, f_ = eval_on(dst_m, dst_inj, te_d, te_K @ Wk, (te_V @ Wv) * best_a)
         perm = torch.randperm(N_SLOTS, device=dev)
         rp, fp = eval_on(dst_m, dst_inj, te_d, te_K[:, perm] @ Wk, (te_V[:, perm] @ Wv) * best_a)
         ci = 1.96 * math.sqrt(max(r * (1 - r), 1e-9) / (N_TEST * F_Q))
-        log(f"==> [{name:30s}] (a={best_a:4.1f}) | restr={100*r:5.1f}% +- {100*ci:.1f} | FULL-VOCAB={100*f_:5.1f}% | Perm={100*fp:5.1f}%")
+        log(f"==> [{name:34s}] (a={best_a:4.2f}) | restr={100*r:5.1f}% +- {100*ci:.1f} | FULL-VOCAB={100*f_:5.1f}% | Perm={100*fp:5.1f}%")
         return {"alpha": best_a, "restricted": r, "full_vocab": f_, "ci95": ci, "perm_full": fp}
 
     base_b = eval_on(m_b, inj_b, te_b, None, None)
@@ -438,12 +451,16 @@ def run(
         "B_to_C_Procrustes": eval_hop("B->C (SmolLM2->Tiny) Proc", m_c, inj_c, cal_Kb, cal_Vb, cal_c, te_Kb, te_Vb, te_c, Wk_bc_p, Wv_bc_p),
         "TRANSITIVE_A_B_C_Procrustes": eval_hop("TRANSITIVE A->B->C Proc!", m_c, inj_c, cal_Ka, cal_Va, cal_c, te_Ka, te_Va, te_c, Wk_ab_p @ Wk_bc_p, Wv_ab_p @ Wv_bc_p),
         "TRANSITIVE_A_B_C_Ridge": eval_hop("TRANSITIVE A->B->C Ridge", m_c, inj_c, cal_Ka, cal_Va, cal_c, te_Ka, te_Va, te_c, Wk_ab_r @ Wk_bc_r, Wv_ab_r @ Wv_bc_r),
+        "TRANSITIVE_SHUF_BOTH_Proc": eval_hop("CTRL SHUF-BOTH A->B->C Proc", m_c, inj_c, cal_Ka, cal_Va, cal_c, te_Ka, te_Va, te_c, Wk_ab_p_shuf @ Wk_bc_p_shuf, Wv_ab_p_shuf @ Wv_bc_p_shuf),
+        "TRANSITIVE_SHUF_BOTH_Ridge": eval_hop("CTRL SHUF-BOTH A->B->C Ridge", m_c, inj_c, cal_Ka, cal_Va, cal_c, te_Ka, te_Va, te_c, Wk_ab_r_shuf @ Wk_bc_r_shuf, Wv_ab_r_shuf @ Wv_bc_r_shuf),
+        "TRANSITIVE_SHUF_WV_ONLY_Proc": eval_hop("CTRL SHUF-WV-ONLY A->B->C Proc", m_c, inj_c, cal_Ka, cal_Va, cal_c, te_Ka, te_Va, te_c, Wk_ab_p @ Wk_bc_p, Wv_ab_p_shuf @ Wv_bc_p_shuf),
+        "TRANSITIVE_SHUF_WK_ONLY_Proc": eval_hop("CTRL SHUF-WK-ONLY A->B->C Proc", m_c, inj_c, cal_Ka, cal_Va, cal_c, te_Ka, te_Va, te_c, Wk_ab_p_shuf @ Wk_bc_p_shuf, Wv_ab_p @ Wv_bc_p),
         "DIRECT_A_C_Procrustes": eval_hop("DIRECT A->C (Oracle) Proc", m_c, inj_c, cal_Ka, cal_Va, cal_c, te_Ka, te_Va, te_c, Wk_ac_p, Wv_ac_p),
         "DIRECT_A_C_Ridge": eval_hop("DIRECT A->C (Oracle) Ridge", m_c, inj_c, cal_Ka, cal_Va, cal_c, te_Ka, te_Va, te_c, Wk_ac_r, Wv_ac_r),
     }
 
     summary = {
-        "run": "universal_bus_3llm_v14",
+        "run": "universal_bus_3llm_v14b_shuffled_controls",
         "models": {"A": model_a, "B_hub": model_b, "C": model_c},
         "shared_vocab_heldout": {"ab": n_sh_ab, "bc": n_sh_bc, "ac": n_sh_ac},
         "unseen_entity_retrieval_top1": ret_stats,
@@ -451,9 +468,10 @@ def run(
         "wall_s": time.time() - t_start,
         "arms": arms,
     }
+    save_json(f"{run_dir}/summary_v14b_controls.json", summary)
     save_json(f"{run_dir}/summary.json", summary)
     vol.commit()
-    log("DONE 3-LLM Universal Bus v14.")
+    log("DONE 3-LLM Universal Bus v14b (with shuffled-pairs basis controls).")
     return summary
 
 
