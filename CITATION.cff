@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+title: "HydraStream: 2D Elastic Looped Swarm Transformers, Plug-in KV Vaults, Label-Free TTT-RSI, and Zero-Train Cross-Model Weight Transplantation"
+message: "If you use HydraStream in your research, please cite it using the metadata below."
+type: software
+authors:
+  - given-names: Ulises
+    family-names: Cardella
+    alias: "@krexillo"
+repository-code: "https://github.com/krexito/hydrastream"
+url: "https://github.com/krexito/hydrastream"
+version: "0.1.0"
+date-released: "2026-12-04"
+license-url: "https://github.com/krexito/hydrastream/blob/main/LICENSE"
+keywords:
+  - looped-transformers
+  - token-anchored-latent-attention
+  - self-speculative-decoding
+  - test-time-training
+  - weight-space-transplantation
+  - kv-memory-cartridges

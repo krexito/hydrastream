@@ -13,7 +13,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from hydrastream.cartridges.base import RMSNorm
+from hydrastream.cartridges.base import RMSNorm, apply_rope
 
 
 def _sdpa_with_past(
@@ -51,8 +51,9 @@ class CausalSelfAttn(nn.Module):
         c_base: torch.Tensor | None = None,
         kv_state: dict[object, object] | None = None,
         kv_key: tuple[int, int] | None = None,
+        pos_ids: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        del base_kv, c_base
+        del base_kv, c_base, pos_ids
         b, t, c = x.shape
         q, k, v = self.qkv(x).chunk(3, dim=-1)
         q = q.view(b, t, self.n_heads, self.head_dim).transpose(1, 2)
@@ -81,7 +82,17 @@ class TALACausalSelfAttn(nn.Module):
          decoded and added to `(base_k, base_v)` before attention.
     """
 
-    def __init__(self, d_model: int, n_heads: int, d_base: int, d_stage: int) -> None:
+    def __init__(
+        self,
+        d_model: int,
+        n_heads: int,
+        d_base: int,
+        d_stage: int,
+        *,
+        use_rope: bool = False,
+        d_rope: int = 32,
+        rope_theta: float = 10000.0,
+    ) -> None:
         super().__init__()
         assert d_model % n_heads == 0
         self.d_model = int(d_model)
@@ -89,6 +100,9 @@ class TALACausalSelfAttn(nn.Module):
         self.head_dim = d_model // n_heads
         self.d_base = int(d_base)
         self.d_stage = int(d_stage)
+        self.use_rope = bool(use_rope)
+        self.d_rope = int(d_rope) if self.use_rope else 0
+        self.rope_theta = float(rope_theta)
 
         self.q_proj = nn.Linear(d_model, d_model, bias=False)
         self.stage_proj = nn.Linear(d_model, d_stage, bias=False)
@@ -98,6 +112,13 @@ class TALACausalSelfAttn(nn.Module):
         self.base_v_up = nn.Linear(d_base, d_model, bias=False)
         self.stage_k_up = nn.Linear(d_stage, d_model, bias=False)
         self.stage_v_up = nn.Linear(d_stage, d_model, bias=False)
+        if self.use_rope:
+            # DeepSeek-MLA style decoupled RoPE: preserves exact matrix absorption for `nope` K/V
+            self.q_rope_proj: nn.Module | None = nn.Linear(d_model, n_heads * self.d_rope, bias=False)
+            self.k_rope_proj: nn.Module | None = nn.Linear(d_model, self.d_rope, bias=False)
+        else:
+            self.q_rope_proj = None
+            self.k_rope_proj = None
         self.out = nn.Linear(d_model, d_model, bias=False)
 
     def decode_base_kv(self, c_base: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -109,6 +130,8 @@ class TALACausalSelfAttn(nn.Module):
         c_base: torch.Tensor,
         c_stage: torch.Tensor,
         t_past: int,
+        q_rope: torch.Tensor | None = None,
+        k_rope: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """MLA-style matrix absorption for cached decode: attend directly over compressed latents without materializing K/V."""
         b, t_q, _ = q.shape
@@ -125,11 +148,14 @@ class TALACausalSelfAttn(nn.Module):
         q_b = torch.einsum("bthd,hdr->bhtr", q_h, w_kb).reshape(b, h * t_q, self.d_base)
         q_s = torch.einsum("bthd,hds->bhts", q_h, w_ks).reshape(b, h * t_q, self.d_stage)
 
-        scale = 1.0 / math.sqrt(d_h)
-        scores = (
-            torch.bmm(q_b, c_base.transpose(1, 2))
-            + torch.bmm(q_s, c_stage.transpose(1, 2))
-        ) * scale
+        scale = 1.0 / math.sqrt(d_h + self.d_rope)
+        scores = torch.bmm(q_b, c_base.transpose(1, 2)) + torch.bmm(q_s, c_stage.transpose(1, 2))
+        if q_rope is not None and k_rope is not None:
+            # q_rope: (B, H, T_q, Dr) -> (B, H*T_q, Dr); k_rope: (B, 1, T_k, Dr) -> (B, T_k, Dr)
+            qr_flat = q_rope.reshape(b, h * t_q, self.d_rope)
+            kr_flat = k_rope.squeeze(1)
+            scores = scores + torch.bmm(qr_flat, kr_flat.transpose(1, 2))
+        scores = scores * scale
         if t_q > 1:
             t_k = c_base.shape[1]
             q_pos = torch.arange(t_past, t_past + t_q, device=q.device)[:, None]
@@ -153,23 +179,46 @@ class TALACausalSelfAttn(nn.Module):
         c_base: torch.Tensor | None = None,
         kv_state: dict[object, object] | None = None,
         kv_key: tuple[int, int] | None = None,
+        pos_ids: torch.Tensor | None = None,
     ) -> torch.Tensor:
         b, t, c = x.shape
         q_lin = self.q_proj(x)
         c_stage = self.stage_norm(self.stage_proj(x))
 
+        q_rope: torch.Tensor | None = None
+        k_rope: torch.Tensor | None = None
+        if self.use_rope:
+            assert self.q_rope_proj is not None and self.k_rope_proj is not None
+            pos = pos_ids if pos_ids is not None else torch.arange(t, device=x.device)
+            q_rope = apply_rope(
+                self.q_rope_proj(x).view(b, t, self.n_heads, self.d_rope).transpose(1, 2),
+                pos,
+                theta=self.rope_theta,
+            )
+            k_rope = apply_rope(
+                self.k_rope_proj(x).view(b, t, 1, self.d_rope).transpose(1, 2),
+                pos,
+                theta=self.rope_theta,
+            )
+
         t_past = 0
         if kv_state is not None and kv_key is not None:
             prev = kv_state.get(kv_key)
             if prev is not None:
-                prev_t = prev  # type: ignore[assignment]
-                t_past = int(prev_t.shape[1])
-                c_stage = torch.cat([prev_t, c_stage], dim=1)
-            kv_state[kv_key] = c_stage
+                if self.use_rope:
+                    prev_s, prev_kr = prev  # type: ignore[misc]
+                    t_past = int(prev_s.shape[1])
+                    c_stage = torch.cat([prev_s, c_stage], dim=1)
+                    k_rope = torch.cat([prev_kr, k_rope], dim=2)  # type: ignore[list-item]
+                else:
+                    prev_t = prev  # type: ignore[assignment]
+                    t_past = int(prev_t.shape[1])
+                    c_stage = torch.cat([prev_t, c_stage], dim=1)
+            kv_state[kv_key] = (c_stage, k_rope) if self.use_rope else c_stage
 
         # Fast absorbed decode path when past cache is present and c_base is provided directly
         if base_kv is None and c_base is not None:
-            return self._forward_absorbed(q_lin, c_base, c_stage, t_past)
+            return self._forward_absorbed(q_lin, c_base, c_stage, t_past, q_rope=q_rope, k_rope=k_rope)
 
         if base_kv is None:
             raise ValueError("TALACausalSelfAttn requires `base_kv` or `c_base` from shared token latents.")
@@ -181,6 +230,9 @@ class TALACausalSelfAttn(nn.Module):
         t_k = k.shape[1]
         k = k.view(b, t_k, self.n_heads, self.head_dim).transpose(1, 2)
         v = v.view(b, t_k, self.n_heads, self.head_dim).transpose(1, 2)
+        if q_rope is not None and k_rope is not None:
+            q = torch.cat([q, q_rope], dim=-1)
+            k = torch.cat([k, k_rope.expand(-1, self.n_heads, -1, -1)], dim=-1)
         y = _sdpa_with_past(q, k, v, t_past)
         return self.out(y.transpose(1, 2).contiguous().view(b, t, c))
 
@@ -254,10 +306,11 @@ class HydraStreamSwarmSwiGLU(nn.Module):
         f_k = mask.mean(dim=(0, 1)) / float(k_eff)
         p_k = probs.mean(dim=(0, 1))
         self.last_aux_loss = float(self.n_agents) * (f_k * p_k).sum()
-        with torch.no_grad():
-            self.last_agent_fracs = [round(float(v), 4) for v in f_k.cpu().tolist()]
-            ent = -(probs * probs.clamp_min(1e-8).log()).sum(dim=-1).mean().item()
-            self.last_router_entropy = round(float(ent / math.log(max(2, self.n_agents))), 4)
+        if not torch.compiler.is_compiling():
+            with torch.no_grad():
+                self.last_agent_fracs = [round(float(v), 4) for v in f_k.cpu().tolist()]
+                ent = -(probs * probs.clamp_min(1e-8).log()).sum(dim=-1).mean().item()
+                self.last_router_entropy = round(float(ent / math.log(max(2, self.n_agents))), 4)
 
         g = torch.einsum("btd,kad->btka", xd, self.agent_gate)
         u = torch.einsum("btd,kad->btka", xd, self.agent_up)
@@ -278,6 +331,9 @@ class HydraBlock(nn.Module):
         attn_type: str = "mha",
         tala_d_base: int | None = None,
         tala_d_stage: int | None = None,
+        use_rope: bool = False,
+        d_rope: int = 32,
+        rope_theta: float = 10000.0,
     ) -> None:
         super().__init__()
         self.norm1 = RMSNorm(d_model)
@@ -286,7 +342,9 @@ class HydraBlock(nn.Module):
         elif attn_type == "tala":
             db = int(tala_d_base) if tala_d_base is not None else max(32, d_model // 2)
             ds = int(tala_d_stage) if tala_d_stage is not None else max(16, d_model // 8)
-            self.attn = TALACausalSelfAttn(d_model, n_heads, d_base=db, d_stage=ds)
+            self.attn = TALACausalSelfAttn(
+                d_model, n_heads, d_base=db, d_stage=ds, use_rope=use_rope, d_rope=d_rope, rope_theta=rope_theta
+            )
         else:
             raise ValueError(f"Unknown attn_type={attn_type!r}; expected 'mha' or 'tala'.")
         self.norm2 = RMSNorm(d_model)
@@ -307,8 +365,11 @@ class HydraBlock(nn.Module):
         c_base: torch.Tensor | None = None,
         kv_state: dict[object, object] | None = None,
         kv_key: tuple[int, int] | None = None,
+        pos_ids: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
-        h = h + self.attn(self.norm1(h), base_kv=base_kv, c_base=c_base, kv_state=kv_state, kv_key=kv_key)
+        h = h + self.attn(
+            self.norm1(h), base_kv=base_kv, c_base=c_base, kv_state=kv_state, kv_key=kv_key, pos_ids=pos_ids
+        )
         dh, dz = self.mlp(self.norm2(h), mode_k=mode_k)
         h = h + dh
         if dz is not None:
@@ -334,10 +395,16 @@ class HydraStream2DModel(nn.Module):
         attn_type: str = "mha",
         tala_d_base: int | None = None,
         tala_d_stage: int | None = None,
+        use_rope: bool = False,
+        d_rope: int = 32,
+        rope_theta: float = 10000.0,
     ) -> None:
         super().__init__()
         self.arch = arch
         self.attn_type = attn_type
+        self.use_rope = bool(use_rope)
+        self.d_rope = int(d_rope) if self.use_rope else 0
+        self.rope_theta = float(rope_theta)
         self.d_model = int(d_model)
         self.n_layers = int(n_layers)
         self.n_agents = int(n_agents)
@@ -345,7 +412,7 @@ class HydraStream2DModel(nn.Module):
         self.tala_d_base = int(tala_d_base) if tala_d_base is not None else max(32, d_model // 2)
         self.tala_d_stage = int(tala_d_stage) if tala_d_stage is not None else max(16, d_model // 8)
         self.tok_emb = nn.Embedding(vocab_size, d_model)
-        self.pos_emb = nn.Embedding(max_len, d_model)
+        self.pos_emb: nn.Embedding | None = None if self.use_rope else nn.Embedding(max_len, d_model)
         self.loop_emb = nn.Parameter(torch.zeros(max_loops, 1, 1, d_model))
         if attn_type == "tala":
             self.tala_base_in_norm: nn.Module | None = RMSNorm(d_model)
@@ -366,6 +433,9 @@ class HydraStream2DModel(nn.Module):
                     attn_type=attn_type,
                     tala_d_base=self.tala_d_base,
                     tala_d_stage=self.tala_d_stage,
+                    use_rope=self.use_rope,
+                    d_rope=self.d_rope,
+                    rope_theta=self.rope_theta,
                 )
                 for _ in range(n_layers)
             ]
@@ -399,7 +469,7 @@ class HydraStream2DModel(nn.Module):
     def kv_cache_elements_per_token(self, n_loops: int | None = None) -> int:
         loops = self.max_loops if n_loops is None else int(n_loops)
         if self.attn_type == "tala":
-            return self.tala_d_base + self.tala_d_stage * self.n_layers * loops
+            return self.tala_d_base + (self.tala_d_stage + self.d_rope) * self.n_layers * loops
         return 2 * self.d_model * self.n_layers * loops
 
     @staticmethod
@@ -427,7 +497,9 @@ class HydraStream2DModel(nn.Module):
     ) -> tuple[list[torch.Tensor], torch.Tensor]:
         b, t = idx.shape
         pos = torch.arange(pos_offset, pos_offset + t, device=idx.device)
-        h = self.tok_emb(idx) + self.pos_emb(pos)[None, :, :]
+        h = self.tok_emb(idx)
+        if self.pos_emb is not None:
+            h = h + self.pos_emb(pos)[None, :, :]
 
         base_kvs: list[tuple[torch.Tensor, torch.Tensor] | None]
         c_base_pass: torch.Tensor | None = None
@@ -468,6 +540,7 @@ class HydraStream2DModel(nn.Module):
                     c_base=c_base_pass,
                     kv_state=kv_state,
                     kv_key=(lp, li) if kv_state is not None else None,
+                    pos_ids=pos,
                 )
                 if blk.mlp.last_aux_loss is not None:
                     aux_l.append(blk.mlp.last_aux_loss)
