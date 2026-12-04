@@ -419,11 +419,18 @@ def main() -> None:
         elapsed_min = (now - t_start) / 60.0
         need_save = ((now - last_save_t) / 60.0) >= args.save_every_min
         time_up = elapsed_min >= args.max_minutes
+        if world_size > 1:
+            # Synchronize cutoff decision across all DDP ranks from rank 0 to prevent deadlocks
+            stop_flag = torch.tensor([1 if time_up else 0], device=device, dtype=torch.int32)
+            dist.broadcast(stop_flag, src=0)
+            time_up = bool(stop_flag.item())
         if is_master and (need_save or time_up or step == args.total_steps):
             save_ckpt(latest_ckpt, raw_model, opt, step, tokens_seen, cfg)
             last_save_t = now
             log(f"Saved checkpoint -> {latest_ckpt} (step={step}, tokens={tokens_seen:,})")
         if time_up:
+            if world_size > 1:
+                dist.barrier()
             log(f"Reached --max-minutes {args.max_minutes:.1f}; exiting cleanly.")
             break
 

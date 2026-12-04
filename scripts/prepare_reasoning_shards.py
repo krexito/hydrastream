@@ -45,7 +45,7 @@ def main() -> None:
     # - 30% Math: `HuggingFaceTB/finemath` (`finemath-4plus`)
     # - 30% Edu : `HuggingFaceFW/fineweb-edu` (`sample-100BT`)
     sources = [
-        ("code", 0.40, lambda: load_dataset("bigcode/the-stack-smol", split="train", streaming=True), "content"),
+        ("code", 0.40, lambda: load_dataset("common-pile/stackv2_edu_filtered", split="train", streaming=True), "text"),
         ("math", 0.30, lambda: load_dataset("HuggingFaceTB/finemath", "finemath-4plus", split="train", streaming=True), "text"),
         ("edu",  0.30, lambda: load_dataset("HuggingFaceFW/fineweb-edu", "sample-100BT", split="train", streaming=True), "text"),
     ]
@@ -95,7 +95,7 @@ def main() -> None:
                     iters[src] = iter(loader())
                     row = next(iters[src])
                     break
-        txt = row.get(text_keys[src], "")
+        txt = row.get(text_keys[src]) or row.get("text") or row.get("content") or ""
         if not txt or len(txt) < 32:
             continue
         ids = tok.encode(txt, add_special_tokens=False)
