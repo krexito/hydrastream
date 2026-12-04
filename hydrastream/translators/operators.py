@@ -69,6 +69,29 @@ class LinearSkillOperator(nn.Module):
         return dst
 
 
+class TokenWiseSwiGLUBlock(nn.Module):
+    """100% token-wise nonlinear SwiGLU MLP block (no RoPE attention -> cross-tokenizer invariant)."""
+
+    def __init__(self, d_side: int = 128, d_ff: int = 256) -> None:
+        super().__init__()
+        self.norm = RMSNorm(d_side)
+        self.gate = nn.Linear(d_side, d_ff, bias=False)
+        self.up = nn.Linear(d_side, d_ff, bias=False)
+        self.down = nn.Linear(d_ff, d_side, bias=False)
+        nn.init.normal_(self.down.weight, std=0.05)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        *,
+        pos_ids: torch.Tensor | None = None,
+        key_padding_mask: torch.Tensor | None = None,
+        kv_cache: tuple[torch.Tensor, torch.Tensor] | None = None,
+    ) -> tuple[torch.Tensor, None]:
+        h = self.norm(x)
+        return x + self.down(torch.nn.functional.silu(self.gate(h)) * self.up(h)), None
+
+
 class DoublePlatonicCartridge(nn.Module):
     """Symmetric Platonic PCA Cartridge (`Read` + `Write@L-4` + `lm_head` constrained to Top-`K` PCs).
 
@@ -97,7 +120,7 @@ class DoublePlatonicCartridge(nn.Module):
         P_lm: torch.Tensor | None = None,
     ) -> None:
         super().__init__()
-        assert arch in ("linear", "pure_nl", "full"), f"Unsupported arch: {arch!r}"
+        assert arch in ("linear", "pure_nl", "full", "pure_mlp", "res_mlp"), f"Unsupported arch: {arch!r}"
         self.d_model = int(d_model)
         self.k_dim = int(k_dim)
         self.arch = arch
@@ -111,11 +134,12 @@ class DoublePlatonicCartridge(nn.Module):
         self.register_buffer("P_lm", torch.eye(d_model, k_dim) if P_lm is None else P_lm.float().clone())
 
         self.tap_proj = nn.Linear(k_dim, d_side, bias=False)
-        self.blocks = (
-            nn.ModuleList([SideTransformerBlock(d_side, n_heads=n_heads, d_ff=2 * d_side) for _ in range(n_layers)])
-            if arch != "linear"
-            else nn.ModuleList()
-        )
+        if arch == "linear":
+            self.blocks = nn.ModuleList()
+        elif arch in ("pure_mlp", "res_mlp"):
+            self.blocks = nn.ModuleList([TokenWiseSwiGLUBlock(d_side, d_ff=2 * d_side) for _ in range(n_layers)])
+        else:
+            self.blocks = nn.ModuleList([SideTransformerBlock(d_side, n_heads=n_heads, d_ff=2 * d_side) for _ in range(n_layers)])
         self.side_norm = RMSNorm(d_side) if arch != "linear" else nn.Identity()
         self.write_coeff = nn.Linear(d_side, k_dim, bias=False)
         self.out_coeff = nn.Linear(d_side, k_dim, bias=False)
@@ -142,7 +166,7 @@ class DoublePlatonicCartridge(nn.Module):
             c_in = None if caches is None else caches[i]
             z, c_out = blk(z, pos_ids=pos_ids, key_padding_mask=key_padding_mask, kv_cache=c_in)
             new_caches.append(c_out)
-        if self.arch == "pure_nl":
+        if self.arch in ("pure_nl", "pure_mlp"):
             z = z - z0
         z = self.side_norm(z)
         return self.z_cap * torch.tanh(z / self.z_cap), new_caches

@@ -13,6 +13,7 @@ from hydrastream.translators.align import (
 from hydrastream.translators.operators import (
     DoublePlatonicCartridge,
     LinearSkillOperator,
+    TokenWiseSwiGLUBlock,
     transplant_kv_bank,
 )
 
@@ -28,5 +29,6 @@ __all__ = [
     "match_word_boundary_offsets",
     "transplant_kv_bank",
     "LinearSkillOperator",
+    "TokenWiseSwiGLUBlock",
     "DoublePlatonicCartridge",
 ]

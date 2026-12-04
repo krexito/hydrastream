@@ -97,6 +97,13 @@ def test_double_platonic_cartridge_bit_exact_transplant() -> None:
     assert cb.write_delta(z_b).shape == (2, 6, d_b)
     assert cb.lm_delta_h(z_b).shape == (2, 6, d_b)
 
+    # Cross-tokenizer token-wise PureMLP must be position-invariant (independent of RoPE/sequence length)
+    ca_mlp = DoublePlatonicCartridge(d_a, k_dim=k, arch="pure_mlp", d_side=16, n_layers=2, mu_in=mu_a, P_in=P_a, P_write=P_a, P_lm=P_a)
+    cb_mlp = ca_mlp.transplant_to_target(mu_b, P_b, P_b, P_b)
+    z_full, _ = cb_mlp.forward_side(h_b, pos)
+    z_last, _ = cb_mlp.forward_side(h_b[:, -1:, :], torch.zeros((2, 1), dtype=torch.long))
+    assert torch.allclose(z_full[:, -1:, :], z_last, atol=1e-5)
+
 
 def test_kv_transplant_and_word_boundary_offsets() -> None:
     torch.manual_seed(4)
