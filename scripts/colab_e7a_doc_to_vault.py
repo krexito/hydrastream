@@ -393,18 +393,24 @@ def main() -> None:
         r_qa_base, f_qa_base = eval_logits(te_base_la, q_te_a)
         r_qa_1p, f_qa_1p = eval_logits(la_1pass, q_te_a)
 
-        # 2) Multi-Doc Zero-Shot Concatenation (4 unseen docs = 32 entities concatenated in 1 Vault!)
-        r_cat_list, f_cat_list = [], []
-        for g in range(0, N_TEST_DOCS, 4):
-            K_cat = K_te_a[g : g + 4].reshape(1, 4 * N_SLOTS, D_a).expand(4, -1, -1)
-            V_cat = V_te_a[g : g + 4].reshape(1, 4 * N_SLOTS, D_a).expand(4, -1, -1)
-            S_cat = S_te_a[g : g + 4].reshape(1, 4 * N_SLOTS).expand(4, -1)
-            qn_g = F.normalize(te_q_a[g : g + 4], dim=-1)
-            kn_g = F.normalize(K_cat, dim=-1)
-            lg = te_base_la[g : g + 4] + F.linear(torch.bmm(torch.softmax(torch.bmm(qn_g, kn_g.transpose(1, 2)) * KV_SCALE + S_cat.unsqueeze(1), dim=-1), V_cat), Ea)
-            r_cat_list.append((torch.gather(lg, -1, q_te_a["cand"][g : g + 4]).argmax(-1) == q_te_a["ypos"][g : g + 4]).float().mean().item())
-            f_cat_list.append((lg.argmax(-1) == q_te_a["y"][g : g + 4]).float().mean().item())
-        r_qa_4doc, f_qa_4doc = round(sum(r_cat_list) / len(r_cat_list), 4), round(sum(f_cat_list) / len(f_cat_list), 4)
+        # 2) Multi-Doc Zero-Shot Concatenation scaling curve: 4-doc (32 ent), 8-doc (64 ent), 16-doc (128 ent)!
+        def eval_concat_k(K_all, V_all, S_all, te_q, te_base, qd, E_mat, k_docs: int):
+            r_l, f_l = [], []
+            n_g = (N_TEST_DOCS // k_docs) * k_docs
+            for g in range(0, n_g, k_docs):
+                K_cat = K_all[g : g + k_docs].reshape(1, k_docs * N_SLOTS, K_all.shape[-1]).expand(k_docs, -1, -1)
+                V_cat = V_all[g : g + k_docs].reshape(1, k_docs * N_SLOTS, V_all.shape[-1]).expand(k_docs, -1, -1)
+                S_cat = S_all[g : g + k_docs].reshape(1, k_docs * N_SLOTS).expand(k_docs, -1)
+                qn_g = F.normalize(te_q[g : g + k_docs], dim=-1)
+                kn_g = F.normalize(K_cat, dim=-1)
+                lg = te_base[g : g + k_docs] + F.linear(torch.bmm(torch.softmax(torch.bmm(qn_g, kn_g.transpose(1, 2)) * KV_SCALE + S_cat.unsqueeze(1), dim=-1), V_cat), E_mat)
+                r_l.append((torch.gather(lg, -1, qd["cand"][g : g + k_docs]).argmax(-1) == qd["ypos"][g : g + k_docs]).float().mean().item())
+                f_l.append((lg.argmax(-1) == qd["y"][g : g + k_docs]).float().mean().item())
+            return round(sum(r_l) / len(r_l), 4), round(sum(f_l) / len(f_l), 4)
+
+        r_qa_4doc, f_qa_4doc = eval_concat_k(K_te_a, V_te_a, S_te_a, te_q_a, te_base_la, q_te_a, Ea, 4)
+        r_qa_8doc, f_qa_8doc = eval_concat_k(K_te_a, V_te_a, S_te_a, te_q_a, te_base_la, q_te_a, Ea, 8)
+        r_qa_16doc, f_qa_16doc = eval_concat_k(K_te_a, V_te_a, S_te_a, te_q_a, te_base_la, q_te_a, Ea, 16)
 
         # 3) Cross-Family Zero-Train Transplant (1-Pass Compiled on Qwen -> Plato's Key -> SmolLM2-1.7B!)
         K_te_b = K_te_a @ Wk_ab
@@ -414,6 +420,8 @@ def main() -> None:
         r_qb_base, f_qb_base = eval_logits(te_base_lb, q_te_b)
         lb_1pass = te_base_lb + F.linear(torch.bmm(torch.softmax(torch.bmm(qn_b, kn_b.transpose(1, 2)) * KV_SCALE + S_te_a.unsqueeze(1), dim=-1), V_te_b), Eb)
         r_qb_1p, f_qb_1p = eval_logits(lb_1pass, q_te_b)
+        r_qb_4doc, f_qb_4doc = eval_concat_k(K_te_b, V_te_b, S_te_a, te_q_b, te_base_lb, q_te_b, Eb, 4)
+        r_qb_16doc, f_qb_16doc = eval_concat_k(K_te_b, V_te_b, S_te_a, te_q_b, te_base_lb, q_te_b, Eb, 16)
 
         # Null control: shuffled doc-to-world pairing
         perm = torch.roll(torch.arange(N_TEST_DOCS, device=dev), 1)
@@ -421,16 +429,20 @@ def main() -> None:
         r_qb_shuf, f_qb_shuf = eval_logits(lb_shuf, q_te_b)
 
     summary = {
-        "run": "e7a_doc_to_vault_1pass_compiler",
+        "run": "e7a_doc_to_vault_1pass_compiler_scale",
         "compiler_size_mb_fp16": round(n_mb, 2),
         "compile_latency_ms_per_doc": round(compile_ms, 2),
         "n_unseen_docs": N_TEST_DOCS,
         "n_unseen_facts": N_TEST_DOCS * F_Q,
         "qwen_base_no_doc": {"restr": r_qa_base, "full": f_qa_base},
-        "qwen_1pass_single_doc": {"restr": r_qa_1p, "full": f_qa_1p},
-        "qwen_1pass_4doc_concat_32ent": {"restr": r_qa_4doc, "full": f_qa_4doc},
+        "qwen_1pass_1doc_8ent": {"restr": r_qa_1p, "full": f_qa_1p},
+        "qwen_1pass_4doc_32ent": {"restr": r_qa_4doc, "full": f_qa_4doc},
+        "qwen_1pass_8doc_64ent": {"restr": r_qa_8doc, "full": f_qa_8doc},
+        "qwen_1pass_16doc_128ent": {"restr": r_qa_16doc, "full": f_qa_16doc},
         "smollm2_base_no_doc": {"restr": r_qb_base, "full": f_qb_base},
-        "smollm2_1pass_zero_train_transplant": {"restr": r_qb_1p, "full": f_qb_1p},
+        "smollm2_1pass_1doc_8ent": {"restr": r_qb_1p, "full": f_qb_1p},
+        "smollm2_1pass_4doc_32ent": {"restr": r_qb_4doc, "full": f_qb_4doc},
+        "smollm2_1pass_16doc_128ent": {"restr": r_qb_16doc, "full": f_qb_16doc},
         "smollm2_ctrl_wrong_doc": {"restr": r_qb_shuf, "full": f_qb_shuf},
         "wall_s": round(time.time() - t_start, 1),
     }
