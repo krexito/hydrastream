@@ -299,22 +299,22 @@ def main() -> None:
     wake_r, wake_f = score(teacher_logits, ya, cand_a)
     log(f"  [Wake Vault on Qwen] restr={100*wake_r:.1f}% full={100*wake_f:.1f}%")
 
-    # ---------------- PHASE 2: SLEEP (Dream Consolidation: Vault Teacher -> 130 KB DreamSkillCartridge) ----------------
-    log("=== PHASE 2: SLEEP (Dream Replay via JS-Divergence DPH-RL + Prose KL -> Evict Vault!) ===")
+    # ---------------- PHASE 2: SLEEP (Dream Consolidation: Vault Teacher -> 224 KB DreamSkillCartridge) ----------------
+    log("=== PHASE 2: SLEEP (Dream Replay via JS-Divergence DPH-RL + Gentle Prose KL -> Evict Vault!) ===")
     torch.manual_seed(7)
     dream_a = DreamSkillCartridge(K_DIM, mu_ra, V_read_a, V_lm_a).to(dev)
-    opt_d = torch.optim.AdamW(dream_a.parameters(), lr=3e-3, weight_decay=1e-2)
-    for step in range(1, 301):
+    opt_d = torch.optim.AdamW(dream_a.parameters(), lr=8e-3, weight_decay=1e-3)
+    for step in range(1, 601):
         opt_d.zero_grad(set_to_none=True)
-        # Dream replay: add tiny gaussian jitter to hr_a (generalization) + JS-divergence to Vault teacher!
-        noisy_hr = hr_a + torch.randn_like(hr_a) * 0.02
+        # Dream replay: tiny gaussian jitter + Top-64 JS-divergence + CE to Vault teacher's argmax!
+        noisy_hr = hr_a + torch.randn_like(hr_a) * 0.01
         dh = dream_a(noisy_hr)
         s_logits = base_la + F.linear(dh, Ea)
-        loss_sleep = js_div_topk(s_logits, teacher_logits, k=64)
-        # Prose guard on WikiText (0 forgetting!)
+        loss_sleep = js_div_topk(s_logits, teacher_logits, k=64) + 0.25 * F.cross_entropy(s_logits, teacher_logits.argmax(-1))
+        # Gentle prose guard on WikiText (avoids over-damping while keeping prose clean!)
         p_dh = dream_a(prose_hr_a)
         loss_prose = js_div_topk(prose_la + F.linear(p_dh, Ea), prose_la, k=64)
-        (loss_sleep + 0.5 * loss_prose).backward()
+        (loss_sleep + 0.05 * loss_prose).backward()
         opt_d.step()
 
     dream_a.eval()
