@@ -1,0 +1,48 @@
+name: CI & Security Guard
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  security-and-cpu-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Security Guard — Ban Unsafe Pickle / HF_TOKEN Prompts
+        run: |
+          if grep -rn "weights_only=False" hydrastream/ scripts/ notebooks/; then
+            echo "ERROR: weights_only=False is forbidden on main!"
+            exit 1
+          fi
+          if grep -rn "pickle\.load" hydrastream/; then
+            echo "ERROR: pickle.load is forbidden in hydrastream/!"
+            exit 1
+          fi
+          if grep -rn "HF_TOKEN" notebooks/; then
+            echo "ERROR: Notebooks must not prompt for HF_TOKEN!"
+            exit 1
+          fi
+          echo "Security guard passed: 0 unsafe deserialization or token prompts."
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CPU PyTorch & Package
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1
+          pip install -e ".[dev]"
+
+      - name: Run CPU Test Suite
+        run: python -m pytest -q
+
+      - name: Run Standalone Held-Out Repro (CPU Smoke)
+        run: python scripts/repro_vault_v2_public.py --cpu-smoke
