@@ -16,9 +16,32 @@ All metrics below are reproduced from Modal GPU (`L4` / `A10` / `L40S` / `H100` 
 | **1. TALA on Looped Swarm** | `TALACausalSelfAttn` (`hydrastream/core/hydrastream_2d.py`) + fused-`bmm` MLA-style absorption | **`13.71×` smaller KV cache** (`462 MB` vs `6.34 GB` @ `bs=64, L=2048`), **`-5.82` PPL** (`T=4 k=2`) & **`-11.41` PPL** (`T=1 k=0` draft), **`1.94×` faster decode** (`984.7` vs `507.3 tok/s`, flat `65 ms/step`) | `scripts/modal_tala_hydrastream_ab.py`, `scripts/modal_tala_decode_bench.py` |
 | **2. 2D Elastic `HydraStream-2D` & `Swarm`** | `HydraStream2DModel` + `1D Depth Curriculum (T=1→2→4)` + `Cooldown-Only Top-64 KL` | Beats Looped MatFormer **`9/9` cells**; Curriculum **`1.75×` faster** & **`-31.3` PPL** vs flat `T=4`; lossless `Beam-Tree` self-speculative decode **`2.08×`** (`4.27 tok/v`, 0 extra weights) | `hydrastream/core/curriculum.py` |
 | **3. Zero-Train Cross-Model Weight Transplant (*Plato's Key* & 3-LLM Universal Bus)** | `DirectKVBank` + Orthogonal Procrustes / DoublePlatonic (`hydrastream/cartridges/translator.py`) | **0 grad steps on target LLM:** `Qwen2.5-1.5B (151k) → SmolLM2-1.7B (49k)` hits **`79.4%` full-vocab** (`Base 0.94%`); **3-LLM Transitive Bus** (`Qwen → SmolLM2 → TinyLlama 32k`, A & C never meet) hits **`100%` Entity Top-1** & **`83.8%` restr. / `63.1%` full-vocab** (`Base 0.0%`); `GSM8K` zero-train skill transplant lifts `Qwen2.5-0.5B` **`32.5% → 40.8%`** (`p=0.0213`) | `scripts/toy_weight_translator.py`, `scripts/toy_universal_bus.py`, `scripts/modal_w2w_*.py` |
-| **4. `HydraStream-Vault` & `Multi-Vault`** | `Block0 → 256-slot SharpKVMemoryBank → Block1` (`7.38 MB`) + `12 KB` Soft 3-Class Token Router | Trained **only on 1-hop atomic facts** of an unseen fictional world on frozen `Ouro-2.6B`: **`100%`** 1-hop, **`100%`** 2-hop, **`66.7%`** 2-entity sum, **`87.5%`** 3-hop (**nearly `2×` Oracle-RAG `45.8%`**); disjoint vaults compose mid-sentence to match Oracle-RAG | `hydrastream/cartridges/vault.py`, `hydrastream/routers/token_gate.py` |
-| **5. Label-Free `TTT-HydraStream-RSI`** | Shared-Read GRPO (`0.000000` ref diff, `1.94×` less VRAM, `2.7–3.5×` faster updates than LoRA) | **0 labels, 0 verifier:** `Qwen2.5-3B` GSM8K **`27.5% → 67.5%`** (`+40 pts` in `10.18 s`, `4.53×` faster than `maj@8`); `Ouro-2.6B` MATH-500 **`8.8% → 31.25%`** (>2× 7B Teacher SFT) & MBPP **`70% → 75%`**; `Llama-3.2-3B-Inst` MATH-500 **`25.0% → 31.25%`** | `hydrastream/cartridges/ttt_rsi.py` |
-| **6. `HydraStream-Warp` & `.hstream` Format** | `4.16 MB` `Attn`-only Pass `4 → 2` Warp + `S2_K` 2-bit binary container (`hydrastream/format/hstream.py`) | **`1.56×–1.90×`** physical speedup on `Ouro-2.6B` matching `P4` (`75.0%`); `.hstream` compresses cartridges **`6.8–7.2×`** (`668–953 KB`, `10–17 ms` GPU unpack) | `hydrastream/cartridges/warp.py`, `hydrastream/format/hstream.py` |
+| **4. `HydraStream-Vault v1` & `Multi-Vault`** | `Block0 → 256-slot SharpKVMemoryBank → Block1` (`7.38 MB`) + `12 KB` Soft 3-Class Token Router | Trained **only on 1-hop atomic facts** of an unseen fictional world on frozen `Ouro-2.6B`: **`100%`** 1-hop, **`100%`** 2-hop, **`66.7%`** 2-entity sum, **`87.5%`** 3-hop (**nearly `2×` Oracle-RAG `45.8%`**); disjoint vaults compose mid-sentence to match Oracle-RAG | `hydrastream/cartridges/vault.py`, `hydrastream/routers/token_gate.py` |
+| **5. `HydraStream-Vault v2` (1M-Token Pluggable Memory OS)** | 4-Layer Hot-Plug Memory: **L1** `285 KB` OHEM Salience (`H9b`) + **L2** `66 MB` 1M-Slot InfoNCE 2-Bit (`P27`) + **L3** `2 KiB` HLL & `RecSA` (`P30`) + **L4** `48 KB` Sleep Consolidation (`P31`) | **`100.0%` recall @ `1,048,576` (1M) tokens** (`0.0` FP, `259 ms`, **`2.50 GB` flat O(1) VRAM**) & `100%` `32` multi-needles @ `128K`; **`1,000,000` slots in `66 MB` VRAM** (`87.6%` Top-1 / `99.1%` Top-32, **`0.0%` degradation `100K→1M`**, `0.067 ms/query`); **`0.04%` MRE global counting @ `1M`** in `2 KiB` + **`1.000` `RecSA` cos @ `65K`**; **`0%→100%` post-eviction recall** after `4.05 s` offline sleep (`48.4 KB`, `+0.098` prose PPL) | `scripts/colab_h9b_1m_hardneg_salience.py`, `scripts/colab_p27_infonce_2bit_1m_slots.py`, `scripts/colab_p30_recsa_hll_1m_global_synthesis.py`, `scripts/colab_p31_sleep_consolidation_zvault.py` |
+| **6. Label-Free `TTT-HydraStream-RSI`** | Shared-Read GRPO (`0.000000` ref diff, `1.94×` less VRAM, `2.7–3.5×` faster updates than LoRA) | **0 labels, 0 verifier:** `Qwen2.5-3B` GSM8K **`27.5% → 67.5%`** (`+40 pts` in `10.18 s`, `4.53×` faster than `maj@8`); `Ouro-2.6B` MATH-500 **`8.8% → 31.25%`** (>2× 7B Teacher SFT) & MBPP **`70% → 75%`**; `Llama-3.2-3B-Inst` MATH-500 **`25.0% → 31.25%`** | `hydrastream/cartridges/ttt_rsi.py` |
+| **7. `HydraStream-Warp` & `.hstream` Format** | `4.16 MB` `Attn`-only Pass `4 → 2` Warp + `S2_K` 2-bit binary container (`hydrastream/format/hstream.py`) | **`1.56×–1.90×`** physical speedup on `Ouro-2.6B` matching `P4` (`75.0%`); `.hstream` compresses cartridges **`6.8–7.2×`** (`668–953 KB`, `10–17 ms` GPU unpack) | `hydrastream/cartridges/warp.py`, `hydrastream/format/hstream.py` |
+
+---
+
+## `HydraStream-Vault v2` — 1M-Token Pluggable Memory OS (`v0.2.0`)
+
+Scaling `HydraStream-Vault` **`3,906×`** from `256` slots to **`1,000,000` slots** via 4 hot-pluggable, zero-core-modification layers (`0.000000` drift when unplugged):
+
+| Layer | Module / Script | Footprint | Verified A100 Result |
+| :--- | :--- | :---: | :--- |
+| **L1 — Streaming Salience** | `scripts/colab_h9b_1m_hardneg_salience.py` | `285.3 KB` (`.hstream` 2-bit) | **`100.0%` (`5/5`) @ `256K / 512K / 1,048,576` tokens**, **`0.0` FP**, `259.1 ms`, **`2.50 GB` flat O(1) VRAM**; **`100.0%`** on `16` (`48/48`) & `32` (`96/96`) simultaneous needles @ `128K` |
+| **L2 — Million-Slot 2-Bit Bank** | `scripts/colab_p27_infonce_2bit_1m_slots.py` | `66.0 MB` (`uint8` 2-bit, `46.5×`) | **`1,000,000` real-manifold slots** under noisy queries (`cos ~ 0.85`): **`85.2%` Top-1 (`87.6%` w/ `QuIVer` Top-32) / `97.6%` Top-8 / `99.1%` Top-32** in **`0.067 ms/query`** — **`0.0%` degradation from `100K → 1M`** |
+| **L3 — Global Count & Synthesis** | `scripts/colab_p30_recsa_hll_1m_global_synthesis.py` | `2.0 KiB` HLL + `O(log L)` pyramid | **`0.04%` MRE** on `1,000,000` streaming records (`50,020.7` vs `50,000`, `0.0` permutation diff vs `99.94%` Sparse Top-32); **`RecSA` @ `65K` = `1.0000` cos** (`0.0` MSE vs `0.551` Sparse Top-32) |
+| **L4 — Offline Sleep Consolidation** | `scripts/colab_p31_sleep_consolidation_zvault.py` | `48.4 KB` (2-bit permanent) | Distills episodic `z-Vault` facts into permanent weights (`prose_kl=1.0`) in **`4.05 s`** -> **`0.0% → 100.0%` (`32/32`) recall AFTER full `z-Vault` eviction** (`prose_ppl` `10.591 → 10.689`) |
+
+### Quick CPU Verification of `HydraStream-Vault v2` (~10s total)
+
+```bash
+python scripts/colab_h9b_1m_hardneg_salience.py --smoke-cpu
+python scripts/colab_p27_infonce_2bit_1m_slots.py --smoke-cpu
+python scripts/colab_p30_recsa_hll_1m_global_synthesis.py --smoke-cpu
+python scripts/colab_p31_sleep_consolidation_zvault.py --smoke-cpu
+```
 
 ---
 
