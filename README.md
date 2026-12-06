@@ -34,6 +34,19 @@ Scaling `HydraStream-Vault` **`3,906×`** from `256` slots to **`1,000,000` slot
 | **L3 — Global Count & Synthesis** | `scripts/colab_p30_recsa_hll_1m_global_synthesis.py` | `2.0 KiB` HLL + `O(log L)` pyramid | **`0.04%` MRE** on `1,000,000` streaming records (`50,020.7` vs `50,000`, `0.0` permutation diff vs `99.94%` Sparse Top-32); **`RecSA` @ `65K` = `1.0000` cos** (`0.0` MSE vs `0.551` Sparse Top-32) |
 | **L4 — Offline Sleep Consolidation** | `scripts/colab_p31_sleep_consolidation_zvault.py` | `48.4 KB` (2-bit permanent) | Distills episodic `z-Vault` facts into permanent weights (`prose_kl=1.0`) in **`4.05 s`** -> **`0.0% → 100.0%` (`32/32`) recall AFTER full `z-Vault` eviction** (`prose_ppl` `10.591 → 10.689`) |
 
+### Quick Python API (`HydraStreamVaultV2`)
+
+```python
+from hydrastream.cartridges import HydraStreamVaultV2
+
+vault = HydraStreamVaultV2(d_model=1536, d_key=256)
+vault.ingest(h_stream, entity_ids=ids)           # L1 Salience + L2 2-Bit Bank + L3 HLL & RecSA
+res = vault.query(q_hidden, top_k=8)             # Exact Top-k + RecSA unified global synthesis
+count = vault.estimate_distinct()                # O(1) 2 KiB HyperLogLog distinct count
+vault.sleep_consolidate(fact_h, fact_y, prose_h, lm_head)  # L4 Sleep -> permanent weights + evict
+vault.save("memory_1m.hstream")                  # Hot-plug reload via HydraStreamVaultV2.load(...)
+```
+
 ### Quick CPU Verification of `HydraStream-Vault v2` (~10s total)
 
 ```bash
