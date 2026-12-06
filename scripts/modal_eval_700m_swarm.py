@@ -133,7 +133,7 @@ def eval_700m_swarm(n_val_seqs: int = 64, seq_len: int = 2048, n_mc: int = 200) 
         if r.returncode != 0 or not tmp_ckpt.exists():
             raise RuntimeError(f"hf buckets cp failed with exit code {r.returncode}")
         log(f"Downloaded {tmp_ckpt.stat().st_size / 1e9:.2f} GB; extracting clean BF16 weights...")
-        blob = torch.load(tmp_ckpt, map_location="cpu", weights_only=False)
+        blob = torch.load(tmp_ckpt, map_location="cpu", weights_only=True)
         clean_sd = {k: v.to(torch.bfloat16) if v.is_floating_point() else v for k, v in _clean_state_dict(blob["model"]).items()}
         meta = {
             "step": int(blob.get("step", -1)),
@@ -146,7 +146,7 @@ def eval_700m_swarm(n_val_seqs: int = 64, seq_len: int = 2048, n_mc: int = 200) 
         vol.commit()
         log(f"Cached compact BF16 weights ({bf16_ckpt.stat().st_size / 1e9:.2f} GB) at {bf16_ckpt}")
 
-    blob = torch.load(bf16_ckpt, map_location="cpu", weights_only=False)
+    blob = torch.load(bf16_ckpt, map_location="cpu", weights_only=True)
     meta = {
         "step": int(blob.get("step", -1)),
         "tokens_seen": int(blob.get("tokens_seen", -1)),

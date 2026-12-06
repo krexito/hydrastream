@@ -15,6 +15,8 @@ Unifies all 4 A100-verified layers into a single hot-pluggable PyTorch module wi
 """
 from __future__ import annotations
 
+import base64
+import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +26,8 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from safetensors import safe_open
+from safetensors.torch import save_file as safetensors_save_file
 
 from hydrastream.cartridges.base import RMSNorm
 
@@ -452,45 +456,72 @@ class HydraStreamVaultV2(nn.Module):
         """Save the complete hot-pluggable Vault v2 state (weights + 2-bit bank + 2 KiB HLL + RecSA)."""
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "version": "vault_v2",
-            "cfg": {
-                "d_model": self.d_model,
-                "d_key": self.d_key,
-                "salience_hid": self.salience_gate.proj.out_features,
-                "sleep_rank": self.sleep_adapter.down.out_features,
-                "recsa_block_size": self.recsa_block_size,
-                "hll_precision": self.hll.p,
-                "store_fp16_keys_cpu": self.store_fp16_keys_cpu,
-            },
-            "state_dict": {k: v.detach().cpu() for k, v in self.state_dict().items()},
-            "hll_bytes": self.hll.state_bytes(),
-            "salient_idx": list(self._salient_idx),
-            "k_packed": None if self._k_packed is None else self._k_packed.detach().cpu(),
-            "k_scales": None if self._k_scales is None else self._k_scales.detach().cpu(),
-            "k_fp16_cpu": self._k_fp16_cpu,
-            "values_cpu": self._values_cpu,
-            "recsa_k_blk": None if self._recsa_k_blk is None else self._recsa_k_blk.detach().cpu(),
-            "recsa_v_blk": None if self._recsa_v_blk is None else self._recsa_v_blk.detach().cpu(),
-            "recsa_blk_counts": None if self._recsa_blk_counts is None else self._recsa_blk_counts.detach().cpu(),
+        cfg = {
+            "d_model": self.d_model,
+            "d_key": self.d_key,
+            "salience_hid": self.salience_gate.proj.out_features,
+            "sleep_rank": self.sleep_adapter.down.out_features,
+            "recsa_block_size": self.recsa_block_size,
+            "hll_precision": self.hll.p,
+            "store_fp16_keys_cpu": self.store_fp16_keys_cpu,
         }
-        torch.save(payload, p)
+        tensors: dict[str, torch.Tensor] = {
+            f"sd.{k}": v.detach().cpu().contiguous() for k, v in self.state_dict().items()
+        }
+        tensors["bank.salient_idx"] = torch.tensor(list(self._salient_idx), dtype=torch.int64)
+        optional_fields = {
+            "bank.k_packed": self._k_packed,
+            "bank.k_scales": self._k_scales,
+            "bank.k_fp16_cpu": self._k_fp16_cpu,
+            "bank.values_cpu": self._values_cpu,
+            "bank.recsa_k_blk": self._recsa_k_blk,
+            "bank.recsa_v_blk": self._recsa_v_blk,
+            "bank.recsa_blk_counts": self._recsa_blk_counts,
+        }
+        for name, val in optional_fields.items():
+            if val is not None:
+                tensors[name] = val.detach().cpu().contiguous()
+
+        metadata = {
+            "version": "vault_v2_safetensors",
+            "cfg": json.dumps(cfg),
+            "hll_b64": base64.b64encode(self.hll.state_bytes()).decode("ascii"),
+        }
+        safetensors_save_file(tensors, str(p), metadata=metadata)
         return p
 
     @classmethod
     def load(cls, path: str | Path, map_location: str | torch.device = "cpu") -> "HydraStreamVaultV2":
-        """Load a hot-pluggable Vault v2 cartridge from disk."""
-        blob = torch.load(path, map_location="cpu", weights_only=False)
+        """Load a hot-pluggable Vault v2 cartridge from disk via SafeTensors (zero pickle)."""
         dev = torch.device(map_location)
-        vault = cls(**blob["cfg"]).to(dev)
-        vault.load_state_dict(blob["state_dict"], strict=True)
-        vault.hll.load_bytes(blob["hll_bytes"])
-        vault._salient_idx = list(blob["salient_idx"])
-        vault._k_packed = None if blob["k_packed"] is None else blob["k_packed"].to(dev)
-        vault._k_scales = None if blob["k_scales"] is None else blob["k_scales"].to(dev)
-        vault._k_fp16_cpu = blob["k_fp16_cpu"]
-        vault._values_cpu = blob["values_cpu"]
-        vault._recsa_k_blk = None if blob["recsa_k_blk"] is None else blob["recsa_k_blk"].to(dev)
-        vault._recsa_v_blk = None if blob["recsa_v_blk"] is None else blob["recsa_v_blk"].to(dev)
-        vault._recsa_blk_counts = None if blob["recsa_blk_counts"] is None else blob["recsa_blk_counts"].to(dev)
+        with safe_open(str(path), framework="pt", device="cpu") as f:
+            meta = f.metadata() or {}
+            if meta.get("version") != "vault_v2_safetensors":
+                raise ValueError(
+                    f"Unsupported or legacy unsafe Vault v2 file (expected safetensors format): {path}"
+                )
+            cfg = json.loads(meta["cfg"])
+            hll_bytes = base64.b64decode(meta["hll_b64"].encode("ascii"))
+            keys = set(f.keys())
+            sd = {k[3:]: f.get_tensor(k) for k in keys if k.startswith("sd.")}
+            salient_idx = f.get_tensor("bank.salient_idx").tolist() if "bank.salient_idx" in keys else []
+            k_packed = f.get_tensor("bank.k_packed") if "bank.k_packed" in keys else None
+            k_scales = f.get_tensor("bank.k_scales") if "bank.k_scales" in keys else None
+            k_fp16_cpu = f.get_tensor("bank.k_fp16_cpu") if "bank.k_fp16_cpu" in keys else None
+            values_cpu = f.get_tensor("bank.values_cpu") if "bank.values_cpu" in keys else None
+            recsa_k_blk = f.get_tensor("bank.recsa_k_blk") if "bank.recsa_k_blk" in keys else None
+            recsa_v_blk = f.get_tensor("bank.recsa_v_blk") if "bank.recsa_v_blk" in keys else None
+            recsa_blk_counts = f.get_tensor("bank.recsa_blk_counts") if "bank.recsa_blk_counts" in keys else None
+
+        vault = cls(**cfg).to(dev)
+        vault.load_state_dict(sd, strict=True)
+        vault.hll.load_bytes(hll_bytes)
+        vault._salient_idx = [int(i) for i in salient_idx]
+        vault._k_packed = None if k_packed is None else k_packed.to(dev)
+        vault._k_scales = None if k_scales is None else k_scales.to(dev)
+        vault._k_fp16_cpu = k_fp16_cpu
+        vault._values_cpu = values_cpu
+        vault._recsa_k_blk = None if recsa_k_blk is None else recsa_k_blk.to(dev)
+        vault._recsa_v_blk = None if recsa_v_blk is None else recsa_v_blk.to(dev)
+        vault._recsa_blk_counts = None if recsa_blk_counts is None else recsa_blk_counts.to(dev)
         return vault.eval()

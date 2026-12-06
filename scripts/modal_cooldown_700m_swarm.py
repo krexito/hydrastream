@@ -123,7 +123,7 @@ def cooldown_and_eval(
     log(f"train_0004.bin ready: {shard_path.stat().st_size / 1e9:.2f} GB")
 
     # 2. Load base step-5700 model in FP32 master weights (for clean AdamW) + BF16 autocast
-    blob = torch.load(base_ckpt, map_location="cpu", weights_only=False)
+    blob = torch.load(base_ckpt, map_location="cpu", weights_only=True)
     cfg = dict(blob.get("cfg") or {})
     if not cfg:
         cfg = dict(

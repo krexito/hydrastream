@@ -329,7 +329,7 @@ def main() -> None:
     tokens_seen = 0
     latest_ckpt = os.path.join(args.out_dir, "ckpt_latest.pt")
     if args.resume and os.path.exists(latest_ckpt):
-        blob = torch.load(latest_ckpt, map_location="cpu", weights_only=False)
+        blob = torch.load(latest_ckpt, map_location="cpu", weights_only=True)
         raw_model.load_state_dict(_clean_state_dict(blob["model"]))
         opt.load_state_dict(blob["optimizer"])
         start_step = int(blob["step"])

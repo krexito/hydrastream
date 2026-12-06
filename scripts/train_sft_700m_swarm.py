@@ -304,7 +304,7 @@ def main() -> None:
     arr_ids, arr_lbl = build_packed_sft_dataset(tok, args.seq_len, args.n_smoltalk, args.n_code, args.n_math, log)
 
     # 3. Load HydraStream-2D-Swarm 745M
-    blob = torch.load(base_ckpt, map_location="cpu", weights_only=False)
+    blob = torch.load(base_ckpt, map_location="cpu", weights_only=True)
     cfg = dict(blob.get("cfg") or {})
     if not cfg:
         cfg = dict(

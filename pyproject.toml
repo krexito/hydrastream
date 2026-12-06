@@ -9,13 +9,19 @@ description = "HydraStream: 2D Elastic Swarm Transformers, Plug-in KV Vaults, Pa
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "numpy>=1.24",
-    "torch>=2.4",
+    "numpy>=1.24,<3.0",
+    "safetensors>=0.4.5,<1.0",
+    "torch>=2.4,<3.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
-cloud = ["modal>=0.73", "transformers>=4.51", "datasets", "huggingface_hub"]
+dev = ["pytest>=8.0,<9.0"]
+cloud = [
+    "modal>=0.73,<1.0",
+    "transformers==4.51.3",
+    "datasets==3.2.0",
+    "huggingface_hub>=0.27.0,<2.0",
+]
 
 [tool.setuptools.packages.find]
 include = ["hydrastream*"]

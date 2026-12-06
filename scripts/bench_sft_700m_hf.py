@@ -34,7 +34,7 @@ def main() -> None:
         log(f"Downloading {BUCKET_SRC}...")
         subprocess.run(["hf", "buckets", "cp", BUCKET_SRC, str(ckpt_path)], check=True)
 
-    blob = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    blob = torch.load(ckpt_path, map_location="cpu", weights_only=True)
     cfg = dict(
         blob.get("cfg")
         or dict(

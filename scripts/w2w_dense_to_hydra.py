@@ -118,7 +118,7 @@ def main() -> None:
     if not ckpt_path.exists():
         log(f"Downloading {BUCKET_CKPT}...")
         subprocess.run(["hf", "buckets", "cp", BUCKET_CKPT, str(ckpt_path)], check=True)
-    blob = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    blob = torch.load(ckpt_path, map_location="cpu", weights_only=True)
     cfg = dict(
         blob.get("cfg")
         or dict(
