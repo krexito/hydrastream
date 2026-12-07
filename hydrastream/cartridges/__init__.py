@@ -6,6 +6,14 @@ from hydrastream.cartridges.base import (
     SideTransformerBlock,
     SplitPassBus,
 )
+from hydrastream.cartridges.lifelong_sleep import (
+    LifelongRFFSleep,
+    MultiVolumeLifelongSleep,
+    SealedVolume,
+    quantize_2bit_group,
+    sketch_cov_lowrank_2bit,
+    svd_denoise_2bit,
+)
 from hydrastream.cartridges.multi_vault import MultiVaultWrapper
 from hydrastream.cartridges.ttt_rsi import build_generation_schedule, compute_unsupervised_maj_rewards, extract_gsm8k_num
 from hydrastream.cartridges.vault import HydraStreamVault, SharpKVMemoryBank, VaultWrapper
@@ -35,6 +43,12 @@ __all__ = [
     "VaultV2QueryResult",
     "pack_ext_rabitq_2bit",
     "unpack_ext_rabitq_2bit",
+    "LifelongRFFSleep",
+    "MultiVolumeLifelongSleep",
+    "SealedVolume",
+    "quantize_2bit_group",
+    "svd_denoise_2bit",
+    "sketch_cov_lowrank_2bit",
     "MultiVaultWrapper",
     "EarlyExitSignal",
     "HydraStreamWarp",

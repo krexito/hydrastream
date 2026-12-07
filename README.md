@@ -33,18 +33,28 @@ Scaling `HydraStream-Vault` **`3,906×`** from `256` slots to **`1,000,000` slot
 | **L2 — Million-Slot 2-Bit Bank** | `scripts/colab_p27_infonce_2bit_1m_slots.py` | `66.0 MB` (`uint8` 2-bit, `46.5×`) | **`1,000,000` real-manifold slots** under noisy queries (`cos ~ 0.85`): **`85.2%` Top-1 (`87.6%` w/ `QuIVer` Top-32) / `97.6%` Top-8 / `99.1%` Top-32** in **`0.067 ms/query`** — **`0.0%` degradation from `100K → 1M`** |
 | **L3 — Global Count & Synthesis** | `scripts/colab_p30_recsa_hll_1m_global_synthesis.py` | `2.0 KiB` HLL + `O(log L)` pyramid | **`0.04%` MRE** on `1,000,000` streaming records (`50,020.7` vs `50,000`, `0.0` permutation diff vs `99.94%` Sparse Top-32); **`RecSA` @ `65K` = `1.0000` cos** (`0.0` MSE vs `0.551` Sparse Top-32) |
 | **L4 — Offline Sleep Consolidation** | `scripts/colab_p31_sleep_consolidation_zvault.py` | `48.4 KB` (2-bit permanent) | Distills episodic `z-Vault` facts into permanent weights (`prose_kl=1.0`) in **`4.05 s`** -> **`0.0% → 100.0%` (`32/32`) recall AFTER full `z-Vault` eviction** (`prose_ppl` `10.591 → 10.689`) |
+| **L4+ — Lifelong Replay-Free Sleep (`v0.3.0`)** | `hydrastream/cartridges/lifelong_sleep.py` (`LifelongRFFSleep`, `MultiVolumeLifelongSleep`, SafeTensors) | **`24.8 KB` / `1K` facts** (`483.8 KB` / `5K` facts w/ router) | **Closed-form Bochner RFF + Null-Space `BetaEdit` + Parameter-Free Rayleigh Gate (`0` replay, `+0.0000` WikiText-2 `dPPL`, `0.0` unplugged diff):** **`100.0%`** 5 nights (`160` facts, `121.6 ms`, `P36c`); **`97.10%`** 20 nights (`1,000` facts, `100%` Night-1 & `100%` Night-21 Overwrite / `0%` Stale in `24.8 KB`, `P41b`); **`92.86%`** across **`100` nights (`5,000` facts, `99.84%` routing)** in `483.8 KB` (`P42`); **`92.90%`** on **`Llama-3.1-8B-Instruct`** (`99`-class Open-Vocab, `100%` Overwrite, `P44b`); **`100.0%` 2-Hop & `93.75%` 3-Hop** across 3 disjoint nights (`0%` control, `0` intermediate tokens, `123.8 KB`, `P47b`) |
+| **E2E Real-LLM Audit (`Qwen2.5-1.5B`)** | `scripts/colab_vault_v2_e2e_qwen_audit.py` | `1.29 MB` L2 / `0` slots post-sleep | Decoupled `Read@L4 → Write@L28` over full `151,936`-token vocab: **`100.0%`** Live L2 (`20,032` slots, **`+0.0000` `dPPL`**) and **`100.0%`** Post-Sleep after full eviction (`0.000000` unplugged diff) |
 
 ### Quick Python API (`HydraStreamVaultV2`)
 
 ```python
-from hydrastream.cartridges import HydraStreamVaultV2
+from hydrastream.cartridges import HydraStreamVaultV2, LifelongRFFSleep, MultiVolumeLifelongSleep
 
 vault = HydraStreamVaultV2(d_model=1536, d_key=256)
 vault.ingest(h_stream, entity_ids=ids)           # L1 Salience + L2 2-Bit Bank + L3 HLL & RecSA
 res = vault.query(q_hidden, top_k=8)             # Exact Top-k + RecSA unified global synthesis
 count = vault.estimate_distinct()                # O(1) 2 KiB HyperLogLog distinct count
 vault.sleep_consolidate(fact_h, fact_y, prose_h, lm_head)  # L4 Sleep -> permanent weights + evict
-vault.save("memory_1m.hstream")                  # Hot-plug reload via HydraStreamVaultV2.load(...)
+vault.save("memory_1m.safetensors")              # Zero-pickle SafeTensors I/O
+
+# Or L4+ Replay-Free Multi-Night Lifelong Sleep (26 ms/night, 25 B/fact, +0.0000 dPPL):
+sleep = LifelongRFFSleep(d_model=1536, m_rff=4096)
+sleep.fit_prose_nullspace(prose_h_l4)
+sleep.sleep_night(night_k_l4, night_v_l28)       # Closed-form Cholesky, 0 replay!
+sleep.compress_svd_2bit(rank=16)                 # 24.8 KB permanent 2-bit cartridge
+sleep.calibrate_gate(disjoint_prose_h_l4)        # Parameter-free Rayleigh Gate (+0.0000 dPPL)
+h_out = sleep.apply(query_h_l4, query_h_l28, enabled=True)
 ```
 
 ### Quick CPU Verification of `HydraStream-Vault v2` (~10s total)
