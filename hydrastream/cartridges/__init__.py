@@ -1,5 +1,14 @@
 """Pluggable `HydraStream` cartridges: Base Bus, Vault, Multi-Vault, Warp, and TTT-RSI."""
 
+from hydrastream.cartridges.async_tools import (
+    AsyncToolCartridge,
+    AsyncToolRuntime,
+    AsyncToolTrace,
+    ResidualCartridgeAdapter,
+    ToolAction,
+    generate_async_tool_dataset,
+    parse_async_actions,
+)
 from hydrastream.cartridges.base import (
     NativeBusWrapper,
     RMSNorm,
@@ -42,6 +51,13 @@ from hydrastream.cartridges.vault_v2 import (
 from hydrastream.cartridges.warp import EarlyExitSignal, HydraStreamWarp, WarpPhysicalWrapper
 
 __all__ = [
+    "AsyncToolCartridge",
+    "AsyncToolRuntime",
+    "AsyncToolTrace",
+    "ResidualCartridgeAdapter",
+    "ToolAction",
+    "parse_async_actions",
+    "generate_async_tool_dataset",
     "RMSNorm",
     "SideTransformerBlock",
     "SplitPassBus",

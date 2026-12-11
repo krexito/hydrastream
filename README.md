@@ -26,6 +26,24 @@ All metrics below are reproduced from Modal / Colab GPU (`L4`, `A10`, `L40S`, `A
 | **6. Label-Free TTT-RSI** | Shared-Read GRPO (0.000000 ref diff, 1.94× less VRAM) | **0 labels, 0 verifier:** Qwen2.5-3B GSM8K **27.5% → 67.5%** (+40 pts in 10.2 s, 4.53× faster than maj@8); Ouro-2.6B MATH-500 **8.8% → 31.25%** (>2× 7B SFT) & MBPP **70% → 75%**; Llama-3.2-3B MATH-500 **25.0% → 31.25%** | [ttt_rsi](hydrastream/cartridges/ttt_rsi.py) |
 | **7. Warp & `.hstream` Format** | 4.16 MB Attn-only Pass 4→2 Warp + 2-bit `.hstream` | **1.56×–1.90×** physical speedup on Ouro-2.6B matching P4 (**75.0%**); `.hstream` compresses cartridges **6.8–7.2×** (668–953 KB, 10–17 ms GPU unpack) | [warp](hydrastream/cartridges/warp.py), [hstream](hydrastream/format/hstream.py) |
 | **8. `HydraStream-IndexKV` (`v0.4.0`)** | Zero-train 1M `1-Bit` Index + Real `DynamicCache` `KIVI`/`AutoBit-KV` | **50.0% on `LongBench-v2 long (538.5K)`** (`Qwen2.5-14B`, 2.69 MB index, 4.26 ms, **2.0× Blind**); **85.0% `RULER-SQuAD 1M`**, **93.8% `RULER-VT 3-Hop 1M`**, **75.0% `NoLiMa 128K`**; **3,787× lossless `KIVI-4b`** & **5,502× `AutoBit-KV`** | [indexkv](hydrastream/cartridges/one_million_context.py), [tests](tests/test_one_million_context.py) |
+| **9. `HydraStream-AsyncTool` (`v0.4.1`)** | `3.31 MB` SafeTensors Cartridge + Hardened `asyncio` Runtime | **0.0% → 100.0% (24/24)** valid async protocol & true parallel fan-out (`max_concurrency >= 2`) on frozen `Qwen2.5-1.5B-Instruct` in **31.7 s** on `L4` (`+0.47` Prose Guard PPL, **0.000000** unplugged diff) | [async_tools](hydrastream/cartridges/async_tools.py), [t4_repro](scripts/kaggle_async_tool_cartridge_qwen15b.py) |
+
+---
+
+## `HydraStream-AsyncTool` — Pluggable Async Parallel Tool-Calling Cartridge (`v0.4.1`)
+
+Enables small frozen local LLMs (`1.5B–7B`) to fire **concurrent non-blocking tool calls** (`<tool_spawn>`), wait selectively (`<tool_wait ids="all|any|t1,t2"/>`), cancel slow redundant tasks (`<tool_cancel>`), and handle out-of-order `<tool_result>` arrivals with **zero-pickle SafeTensors** and **0.000000** unplugged diff:
+
+| Mode (`Qwen2.5-1.5B-Instruct` frozen, `N=24` held-out, `NVIDIA L4`) | Valid Async Protocol | True Parallel Fan-Out (`>= 2` concurrent) | Prose Guard PPL |
+| :--- | :---: | :---: | :---: |
+| **`base_frozen`** (unplugged) | `0.0%` (`0/24`) | `0.0%` (`0/24`) | `7.296` |
+| **`+ AsyncToolCartridge` (`3.31 MB`, `31.7 s` train, `kl=1.0`)** | **`100.0%` (`24/24`)** | **`100.0%` (`24/24`)** | `7.763` (`+0.47`) |
+
+- **Production-hardened runtime (`AsyncToolRuntime`):** separates `tool_wait_ms` from `llm_gen_ms` (`tool_speedup_x`), guards against duplicate active `call_id` leaks, enforces `max_concurrent_tools` semaphore, and handles tool errors/timeouts gracefully.
+- **Free T4 / L4 Repro (includes strictly disjoint OOD unseen-tool eval & dynamic runtime answer checks):**
+  ```bash
+  python scripts/kaggle_async_tool_cartridge_qwen15b.py --out-dir runs/async_tool_qwen15b
+  ```
 
 ---
 
