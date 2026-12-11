@@ -25,6 +25,60 @@ All metrics below are reproduced from Modal / Colab GPU (`L4`, `A10`, `L40S`, `A
 | **5. Vault v2 (1M-Token Memory OS)** | 4-Layer Hot-Plug Memory (`HydraStreamVaultV2`, SafeTensors) | **100.0% recall @ 1,048,576 tokens** (0.0 FP, 259 ms, **2.50 GB flat O(1) VRAM**); **1M slots in 66 MB** (87.6% Top-1 / 99.1% Top-32, **0.0% drop 100K→1M**, 0.067 ms/q); **0.04% MRE** global count in 2 KiB; **0% → 100%** post-eviction recall after 4.05 s sleep | [repro_1m](scripts/repro_vault_v2_public.py), [vault_v2](hydrastream/cartridges/vault_v2.py) |
 | **6. Label-Free TTT-RSI** | Shared-Read GRPO (0.000000 ref diff, 1.94× less VRAM) | **0 labels, 0 verifier:** Qwen2.5-3B GSM8K **27.5% → 67.5%** (+40 pts in 10.2 s, 4.53× faster than maj@8); Ouro-2.6B MATH-500 **8.8% → 31.25%** (>2× 7B SFT) & MBPP **70% → 75%**; Llama-3.2-3B MATH-500 **25.0% → 31.25%** | [ttt_rsi](hydrastream/cartridges/ttt_rsi.py) |
 | **7. Warp & `.hstream` Format** | 4.16 MB Attn-only Pass 4→2 Warp + 2-bit `.hstream` | **1.56×–1.90×** physical speedup on Ouro-2.6B matching P4 (**75.0%**); `.hstream` compresses cartridges **6.8–7.2×** (668–953 KB, 10–17 ms GPU unpack) | [warp](hydrastream/cartridges/warp.py), [hstream](hydrastream/format/hstream.py) |
+| **8. `HydraStream-IndexKV` (`v0.4.0`)** | Zero-train 1M `1-Bit` Index + Real `DynamicCache` `KIVI`/`AutoBit-KV` | **50.0% on `LongBench-v2 long (538.5K)`** (`Qwen2.5-14B`, 2.69 MB index, 4.26 ms, **2.0× Blind**); **85.0% `RULER-SQuAD 1M`**, **93.8% `RULER-VT 3-Hop 1M`**, **75.0% `NoLiMa 128K`**; **3,787× lossless `KIVI-4b`** & **5,502× `AutoBit-KV`** | [indexkv](hydrastream/cartridges/one_million_context.py), [tests](tests/test_one_million_context.py) |
+
+---
+
+## `HydraStream-IndexKV` — Zero-Train 1M-Token True-KV Cartridge (`v0.4.0`)
+
+Plug-and-play **1,000,000-token** context extension for **any frozen HuggingFace LLM** (`Qwen2.5`, `Llama-3.2`, etc.) with **zero training, zero prompt-text concatenation, and zero-pickle SafeTensors I/O**:
+- **Stage 1 (`OneMillionSpanIndex`):** Packs `128`-token passages into bit-packed `1-Bit` semantic keys (`1.0 MB` @ 1M with `Fast` `Qwen3-Embedding-0.6B`, `4.0 MB` with `Max` `Qwen3-Embedding-8B`) + GPU IDF + `Recency-Split` + `Streaming+SurpriseKV` (`[First-128 Sink + Retrieved + Global SurpriseKV + Last-256 Local Window]`, **`~3.7–4.3 ms`** search).
+- **Stage 2 (`True-KV` `DynamicCache` + `KIVI+Sink` / `AutoBit-KV`):** Materializes real all-layer `past_key_values` only for the selected `1,024–3,200` active tokens and compresses them via Attention-Sink `FP16` (`tokens 0..3`) + Per-Channel `K` / Per-Token `V` (`KIVI-4b` = **`3,787×` lossless** vs 27.3 GB; `AutoBit-KV 3-Tier` = **`5,502×`** in `4.97 MB`; `PackedKIVICache` for physical `uint8` storage between turns).
+
+| External Benchmark | Frozen Base LLM | Blind `SWA-256` | **`HydraStream-IndexKV`** | Real Footprint / Latency |
+| :--- | :--- | :---: | :---: | :---: |
+| **`LongBench-v2 long (538.5K avg)`** (`N=24`) | `Qwen2.5-14B-Instruct` | `25.0%` | **`50.0%` (`Fast` Direct) / `45.8%` (`Max` CoT)** | **`2.69 MB` (`4.26 ms`, `168.3×` KV sparsity)** |
+| **`LongBench-v2 overall (152K–538K)`** (`N=36`) | `Qwen2.5-14B-Instruct` | `19.4%` | **`38.9%` (`2.0×` Blind, `Fast`) / `36.1%` (`Max` CoT)** | `0.76–2.69 MB` index |
+| **`RULER-SQuAD 1M`** (`N=20`, open-ended QA) | `Qwen2.5-1.5B-Instruct` | `25.0%` | **`85.0%`** (`Qwen3-0.6B` + `KIVI-4b` `3,787×`) | **`5.00 MB` index + `7.22 MB` KV (`3.66 ms`)** |
+| **`RULER-VT 3-Hop 1M`** (`N=16`, variable chase) | `Qwen2.5-1.5B-Instruct` | `0.0%` | **`93.8%`** (`search_multihop`) | `~4 ms/hop` |
+| **`NoLiMa 128K`** (zero-keyword semantic QA) | `Qwen2.5-1.5B-Instruct` | `25.0%` | **`75.0%`** (`Qwen3-0.6B` `1-Bit` + `KIVI-4b`) | `50.0%` zero-keyword span recall |
+| **`BABILong 64K`** (`qa1` & `qa2`) | `Qwen2.5-1.5B-Instruct` | `0.0%` | **`58.3%` (`qa1`) / `58.3%` (`qa2`)** | `0` extra bytes (`Recency-Split` + episodic chain) |
+| **`LongBench v1`** (`qasper` / `multifieldqa` / `hotpotqa`) | `Qwen2.5-1.5B-Instruct` | `7.2%` / `10%` / `4.8%` | **`18.5%` F1 / `50.0%` Sub / `22.2%` F1 (`45%` Sub)** | **`AutoBit-KV 5,502×` (`4.97 MB`) & `KIVI-4b`** |
+
+> *Honest scope:* `HydraStream-IndexKV` injects real KV cache for the top `1K–3.2K` retrieved/streaming tokens rather than holding all 1M dense KV tokens in VRAM simultaneously — ideal for QA, code, multi-hop retrieval, and temporal state updates, not whole-book global counting/summarization.
+
+### Quick Python API (`HydraStream-IndexKV`)
+
+```python
+from hydrastream.cartridges import (
+    INDEXKV_PROFILES,
+    OneMillionContextCartridge,
+    OneMillionContextConfig,
+    PackedKIVICache,
+    build_autobit_kv_schedule,
+    calibrate_autobit_kv,
+)
+
+cfg = OneMillionContextConfig(
+    d_model=base.config.hidden_size,
+    vocab_size=base.config.vocab_size,
+    span_size=128,
+    top_k_spans=18,
+    profile="fast",  # "fast" -> Qwen3-Embedding-0.6B (1.0 MB/1M), "max" -> Qwen3-Embedding-8B (4.0 MB/1M)
+)
+cart = OneMillionContextCartridge(cfg)
+span_index = cart.index_document(base, doc_token_ids, sem_embs=passage_embs)  # O(1) VRAM + safe tail padding
+span_index.save_safetensors("doc_1m.safetensors")
+
+# Zero-train AutoBit-KV calibration (~1.8s) -> 5,502x real all-layer KV compression
+sens_order, _ = calibrate_autobit_kv(base, cal_past_ids, cal_query_ids)
+layer_bits = build_autobit_kv_schedule(sens_order, n_layers=base.config.num_hidden_layers, mode="autobit_3tier")
+
+# 100% REAL DynamicCache generation (Streaming+SurpriseKV + KIVI/AutoBit, zero prompt text concat)
+gen_ids, stats = cart.generate_true_kv(
+    base, query_ids, span_index, layer_bits=layer_bits, query_sem=query_emb, use_streaming=True
+)
+```
 
 ---
 
