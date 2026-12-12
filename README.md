@@ -173,6 +173,23 @@ Enables small frozen local LLMs (`1.5B–7B`) to fire concurrent non-blocking to
 
 ---
 
+## Glossary & Credits (External Methods We Build On)
+
+HydraStream builds on and compares against several published techniques and benchmarks from the open ML community. Plain-English meanings and original credits:
+
+- **SafeTensors** ([Hugging Face `safetensors`](https://github.com/huggingface/safetensors)) — Memory-safe, zero-pickle tensor format that prevents arbitrary code execution when loading weights.
+- **KIVI** ([Liu et al., ICML 2024](https://arxiv.org/abs/2402.02750)) — Tuning-free asymmetric KV-cache quantization (per-channel Keys, per-token Values) used inside `IndexKV`.
+- **Attention Sinks / StreamingLLM** ([Xiao et al., ICLR 2024](https://arxiv.org/abs/2309.17453)) — Keeping the first few tokens ("sinks") in FP16 so compressed/sliding KV caches stay stable.
+- **TALA** (`arXiv:2611.39694`) — Latent KV-cache compression attention adapted into `HydraStream-2D` (`TALACausalSelfAttn`) for `13.7×` smaller KV caches.
+- **MatFormer** ([Kudugunta et al., NeurIPS 2023](https://arxiv.org/abs/2310.07707)) — Nested elastic-width transformer architecture used as our matched-compute baseline.
+- **GRPO** ([Shao et al., DeepSeekMath 2024](https://arxiv.org/abs/2402.03300)) — Group Relative Policy Optimization (critic-free RL) adapted into our Shared-Read `TTT-RSI` loop.
+- **Random Fourier Features / Bochner RFF** (Rahimi & Recht, NeurIPS 2007) — Closed-form kernel feature maps used in `LifelongRFFSleep` for replay-free continual memory consolidation.
+- **HyperLogLog** (Flajolet et al., 2007) — Classic `O(1)`-memory algorithm for counting distinct items in a stream (`Vault v2` Layer 3).
+- **Orthogonal Procrustes & Platonic Representations** (Schönemann, 1966; [Huh et al., ICML 2024](https://arxiv.org/abs/2405.07987)) — Orthogonal subspace alignment motivating our zero-train cross-model cartridge translator (*Plato's Key*).
+- **External Benchmarks:** **LongBench / LongBench-v2** ([THUDM/LongBench](https://github.com/THUDM/LongBench)), **RULER** ([Hsieh et al., 2024](https://arxiv.org/abs/2404.06654)), **NoLiMa** ([Modarressi et al., 2025](https://arxiv.org/abs/2502.05167)), and **BABILong** ([Kuratov et al., NeurIPS 2024](https://arxiv.org/abs/2406.10149)).
+
+---
+
 ## Security
 
 See [SECURITY.md](SECURITY.md): all public cartridges serialize via **SafeTensors** (zero pickle), GitHub Actions CI automatically bans `weights_only=False` and `HF_TOKEN` prompts on `main`, and the core library makes zero outbound network calls.
