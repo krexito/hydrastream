@@ -48,6 +48,17 @@ from hydrastream.cartridges.vault_v2 import (
     pack_ext_rabitq_2bit,
     unpack_ext_rabitq_2bit,
 )
+from hydrastream.cartridges.vault_v3 import (
+    ContextGateResidual,
+    HydraVaultV3,
+    HydraVaultV3Config,
+    Log2BitLexicalBank,
+    SphericalIVFVaultO1,
+    log2bit_ste,
+    pack_log2bit_table,
+    packed_log2bit_bytes,
+    unpack_log2bit_table,
+)
 from hydrastream.cartridges.warp import EarlyExitSignal, HydraStreamWarp, WarpPhysicalWrapper
 
 __all__ = [
@@ -72,6 +83,15 @@ __all__ = [
     "VaultV2QueryResult",
     "pack_ext_rabitq_2bit",
     "unpack_ext_rabitq_2bit",
+    "HydraVaultV3",
+    "HydraVaultV3Config",
+    "Log2BitLexicalBank",
+    "SphericalIVFVaultO1",
+    "ContextGateResidual",
+    "log2bit_ste",
+    "pack_log2bit_table",
+    "unpack_log2bit_table",
+    "packed_log2bit_bytes",
     "LifelongRFFSleep",
     "MultiVolumeLifelongSleep",
     "SealedVolume",
