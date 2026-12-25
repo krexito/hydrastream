@@ -419,6 +419,13 @@ def calibrate_kv_compressor(
     )
 
 
+def _cat_packed(a: torch.Tensor, b: torch.Tensor, dim: int) -> torch.Tensor:
+    """Concatenate packed tensors safely across PyTorch 2.4+ CPU & CUDA (views FP8 as uint8 for cat)."""
+    if a.dtype == torch.float8_e4m3fn:
+        return torch.cat([a.view(torch.uint8), b.view(torch.uint8)], dim=dim).view(torch.float8_e4m3fn)
+    return torch.cat([a, b], dim=dim)
+
+
 class HydraDenseKVCache(Cache):
     """Drop-in HuggingFace `Cache` with REAL packed VRAM storage (INT4-g32 or FP8) + `w_hot` BF16 tail.
 
@@ -484,7 +491,7 @@ class HydraDenseKVCache(Cache):
             v_flat = v_grad.transpose(1, 2).reshape(B, T_g, H_kv * hd)
             vq, vs = self._pack_tensor(v_flat, clip=1.0)
             st["k_cold"] = k_grad if st["k_cold"] is None else torch.cat([st["k_cold"], k_grad], dim=2)
-            st["v_cold_q"] = vq if st["v_cold_q"] is None else torch.cat([st["v_cold_q"], vq], dim=1)
+            st["v_cold_q"] = vq if st["v_cold_q"] is None else _cat_packed(st["v_cold_q"], vq, dim=1)
             st["v_cold_s"] = vs if st["v_cold_s"] is None else torch.cat([st["v_cold_s"], vs], dim=1)
         else:
             # Latent layer: invert RoPE -> Joint Soft-Q/W_O SVD + Hadamard -> pack INT4/FP8!
@@ -497,7 +504,7 @@ class HydraDenseKVCache(Cache):
             assert W_down is not None
             z = F.linear(x, W_down.to(x.device))
             zq, zs = self._pack_tensor(z, clip=self.int4_clip)
-            st["z_q"] = zq if st["z_q"] is None else torch.cat([st["z_q"], zq], dim=1)
+            st["z_q"] = zq if st["z_q"] is None else _cat_packed(st["z_q"], zq, dim=1)
             st["z_s"] = zs if st["z_s"] is None else torch.cat([st["z_s"], zs], dim=1)
         st["t_cold"] += T_g
 
