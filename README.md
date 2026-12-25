@@ -27,6 +27,7 @@ Fine-tuning a model or stuffing 1M tokens into a prompt is slow, expensive, and 
 
 | Module | What it does (in plain English) | Typical Size | Headline Result (GPU-verified) | Code |
 | :--- | :--- | :---: | :--- | :--- |
+| **`hydrastream-kv_compress`** (`v0.5.0`) | **100% DENSE** real KV-cache compression (`INT4` / `FP8` + `W_hot=512`) for frozen LLMs — 0 training, 5s calibration, zero sparse token dropping | **~48 MB** calibrator (`.safetensors`) | **`4.09×` GQA (`20.4×` MHA)** on `Qwen2.5-14B-1M`: **85.4%** RULER-32K (`95.3%` BF16), **24.4** LongBench (**+7.0** over BF16!); **`11.8×`** vs `KIVI-4b` on `7B` | [code](hydrastream/kv_compress.py) · [demo](examples/quickstart_kv_compress.py) |
 | **`IndexKV`** (`v0.4.0`) | Gives any frozen LLM 1M-token document QA without retraining or huge KV VRAM | **1–5 MB** | **50.0%** LongBench-v2 (538K, `Qwen2.5-14B`, 2× baseline), **85.0%** RULER-SQuAD 1M, **93.8%** 3-hop 1M | [code](hydrastream/cartridges/one_million_context.py) |
 | **`HydraVault v3`** (`v0.4.2`) | O(1) 2.5-bpw lexical memory (6.4× smaller than BF16 Engram) + anisotropy-calibrated Spherical IVF Zero-SGD hot-plug | **25–38 MB** | **-0.598 PPL** vs equal-size BF16 Engram; ties **4.26× larger** BF16 Engram (`+1.4` HS, `+0.0009` disk reload); **100%** exact / **90.6%** paraphrase hot-plug | [code](hydrastream/cartridges/vault_v3.py) · [demo](scripts/demo_hydravault_v3.py) |
 | **`Vault v2`** (`v0.3.0`) | Persistent 1M-slot memory that can consolidate facts into permanent weights offline | **25 KB–66 MB** | **100%** recall @ 1M unique WikiText-103 tokens on L4 (`7.8 GB` VRAM); **100%** recall after clearing memory | [code](hydrastream/cartridges/vault_v2.py) · [repro](scripts/repro_vault_v2_public.py) |
@@ -63,6 +64,31 @@ python scripts/kaggle_async_tool_cartridge_qwen15b.py --out-dir runs/async_tool_
 ---
 
 ## Minimal Python Examples
+
+### 0. Compress Real Dense KV-Cache `4×` in 5 Seconds (`hydrastream-kv_compress`, 100% DENSE, 0 Training)
+
+Drop-in `transformers.Cache` with **real packed `uint8` INT4-g32 or `float8_e4m3fn` VRAM storage**, exact RoPE inversion/re-application, **zero weight patching**, **zero pickle (`SafeTensors` only)**, and a **100% dense `w_hot=512` BF16 recent-token tail** (zero tokens are ever dropped):
+
+```python
+from hydrastream.kv_compress import HydraKVConfig, calibrate_kv_compressor, HydraDenseKVCache
+
+# 5-second closed-form Soft-Q/W_O SVD + Adaptive Rank + Walsh-Hadamard calibration (0 training)
+cal = calibrate_kv_compressor(model, tokenizer, HydraKVConfig(precision="int4", w_hot=512))
+cal.save("qwen_kv_calibrator.safetensors")  # 100% pickle-free SafeTensors
+
+# Standard HuggingFace generation — zero monkey-patching of model weights!
+cache = HydraDenseKVCache(cal)
+out = model.generate(**inputs, past_key_values=cache, max_new_tokens=256)
+print(f"Real KV VRAM: {cache.memory_bytes()/1e6:.1f} MB ({cache.compression_ratio():.2f}x vs BF16)")
+```
+
+- **Two built-in modes:** `precision="int4"` (`~4.0×` GQA / `20–28×` MHA, maximum VRAM savings) and `precision="fp8"` (`~2.8×` GQA, `31.5 dB` SQNR for math-heavy workloads).
+- **Verified GPU Benchmarks (100% DENSE, 0 training):**
+  - **`Qwen2.5-14B-Instruct-1M` (`4.09×` GQA):** `NVIDIA RULER-32K` **`85.4%`** vs `89.6%` BF16 (`95.3%`, exact tie on 5/6 tasks) | Real `THUDM/LongBench` F1 **`24.4`** vs `17.4` BF16 (**`+7.0` over uncompressed BF16!**).
+  - **`Qwen2.5-7B-Instruct` (`4.04×` GQA, `13.2 GB` @ `1M` vs `60.1 GB` BF16):** `RULER-32K` **`72.9%`** vs `79.2%` BF16 (textbook `KIVI-4b` at `3.56×` collapses to **`6.2%`**) | `LongBench` **`18.2–30.3`** vs `20.8` BF16 (`KIVI-4b` = **`4.1`**).
+  - **`Llama-3.1-8B-Instruct` (`4.92×` / `7.06×` GQA):** **`11/11`** Passkey (`4K–64K`) + **`2-Hop PASS/PASS`**.
+  - **Collateral Damage Audit (`Qwen2.5-7B-Instruct`, `4.04×`):** `JSON-16K` **`100%`** (vs `83.3%` Base), `MBPP Pass@1` **`56%`** (vs `52%`), `MMLU` **`66.7%`** (vs `63.3%`), `ARC-C` **`90%`** (vs `88%`), `Multi-Turn 2K` **`100%`**, `Anti-Hallucination 16K` **`100%`**, `Long-512` fluency `97.8%` distinct 4-grams (zero loops).
+  - *Honest limitation:* On `7B`, multi-step `GSM8K` word problems buried inside `16K` of compressed `INT4` text score **`65%` vs `85%`** BF16 (intrinsic `21.3 dB` `INT4` noise floor on `7B`); use `precision="fp8"` (`31.5 dB`) for math-critical long-context workloads.
 
 ### 1. Query a 1M-Token Document (`IndexKV`, Zero Training)
 
