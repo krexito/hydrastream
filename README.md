@@ -27,7 +27,7 @@ Fine-tuning a model or stuffing 1M tokens into a prompt is slow, expensive, and 
 
 | Module | What it does (in plain English) | Typical Size | Headline Result (GPU-verified) | Code |
 | :--- | :--- | :---: | :--- | :--- |
-| **`hydrastream-kv_compress`** (`v0.5.0`) | **100% DENSE** real KV-cache compression (`INT4` / `FP8` + `W_hot=512`) for frozen LLMs — 0 training, 5s calibration, zero sparse token dropping | **~48 MB** calibrator (`.safetensors`) | **`4.09×` GQA (`20.4×` MHA)** on `Qwen2.5-14B-1M`: **85.4%** RULER-32K (`95.3%` BF16), **24.4** LongBench (**+7.0** over BF16!); **`11.8×`** vs `KIVI-4b` on `7B` | [code](hydrastream/kv_compress.py) · [demo](examples/quickstart_kv_compress.py) |
+| **`hydrastream-kv-comp`** (`v0.5.0`) | **100% DENSE** real KV-cache compression (`INT4` / `FP8` + `W_hot=512`) for frozen LLMs — 0 training, 5s calibration, zero sparse token dropping | **~48 MB** calibrator (`.safetensors`) | **`4.09×` GQA (`20.4×` MHA)** on `Qwen2.5-14B-1M`: **85.4%** RULER-32K (`95.3%` BF16), **24.4** LongBench (**+7.0** over BF16!); **`11.8×`** vs `KIVI-4b` on `7B` | [code](hydrastream/kv_compress.py) · [demo](examples/quickstart_kv_compress.py) |
 | **`IndexKV`** (`v0.4.0`) | Gives any frozen LLM 1M-token document QA without retraining or huge KV VRAM | **1–5 MB** | **50.0%** LongBench-v2 (538K, `Qwen2.5-14B`, 2× baseline), **85.0%** RULER-SQuAD 1M, **93.8%** 3-hop 1M | [code](hydrastream/cartridges/one_million_context.py) |
 | **`HydraVault v3`** (`v0.4.2`) | O(1) 2.5-bpw lexical memory (6.4× smaller than BF16 Engram) + anisotropy-calibrated Spherical IVF Zero-SGD hot-plug | **25–38 MB** | **-0.598 PPL** vs equal-size BF16 Engram; ties **4.26× larger** BF16 Engram (`+1.4` HS, `+0.0009` disk reload); **100%** exact / **90.6%** paraphrase hot-plug | [code](hydrastream/cartridges/vault_v3.py) · [demo](scripts/demo_hydravault_v3.py) |
 | **`Vault v2`** (`v0.3.0`) | Persistent 1M-slot memory that can consolidate facts into permanent weights offline | **25 KB–66 MB** | **100%** recall @ 1M unique WikiText-103 tokens on L4 (`7.8 GB` VRAM); **100%** recall after clearing memory | [code](hydrastream/cartridges/vault_v2.py) · [repro](scripts/repro_vault_v2_public.py) |
@@ -65,7 +65,7 @@ python scripts/kaggle_async_tool_cartridge_qwen15b.py --out-dir runs/async_tool_
 
 ## Minimal Python Examples
 
-### 0. Compress Real Dense KV-Cache `4×` in 5 Seconds (`hydrastream-kv_compress`, 100% DENSE, 0 Training)
+### 0. Compress Real Dense KV-Cache `4×` in 5 Seconds (`hydrastream-kv-comp`, 100% DENSE, 0 Training)
 
 Drop-in `transformers.Cache` with **real packed `uint8` INT4-g32 or `float8_e4m3fn` VRAM storage**, exact RoPE inversion/re-application, **zero weight patching**, **zero pickle (`SafeTensors` only)**, and a **100% dense `w_hot=512` BF16 recent-token tail** (zero tokens are ever dropped):
 
