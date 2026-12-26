@@ -537,6 +537,7 @@ class HydraDenseKVCache(Cache):
         value_states: torch.Tensor,
         layer_idx: int,
         cache_kwargs: dict[str, Any] | None = None,
+        **kwargs: Any,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if layer_idx == 0:
             self._seen_tokens += key_states.shape[2]
