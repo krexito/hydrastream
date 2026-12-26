@@ -32,7 +32,8 @@ Fine-tuning a model or stuffing 1M tokens into a prompt is slow, expensive, and 
 | **`HydraVault v3`** (`v0.4.2`) | O(1) 2.5-bpw lexical memory (6.4× smaller than BF16 Engram) + anisotropy-calibrated Spherical IVF Zero-SGD hot-plug | **25–38 MB** | **-0.598 PPL** vs equal-size BF16 Engram; ties **4.26× larger** BF16 Engram (`+1.4` HS, `+0.0009` disk reload); **100%** exact / **90.6%** paraphrase hot-plug | [code](hydrastream/cartridges/vault_v3.py) · [demo](scripts/demo_hydravault_v3.py) |
 | **`Vault v2`** (`v0.3.0`) | Persistent 1M-slot memory that can consolidate facts into permanent weights offline | **25 KB–66 MB** | **100%** recall @ 1M unique WikiText-103 tokens on L4 (`7.8 GB` VRAM); **100%** recall after clearing memory | [code](hydrastream/cartridges/vault_v2.py) · [repro](scripts/repro_vault_v2_public.py) |
 | **`AsyncTool`** (`v0.4.1`) | Teaches small frozen LLMs (1.5B–7B) to run parallel, non-blocking tool calls | **3.31 MB** | **0% → 100% (24/24)** valid async parallel fan-out on `Qwen2.5-1.5B` in 31.7 s on L4 | [code](hydrastream/cartridges/async_tools.py) · [repro](scripts/kaggle_async_tool_cartridge_qwen15b.py) |
-| **`HydraStream-2D`** *(Research)* | Experimental looped transformer architecture with tiny KV cache & native self-speculation | From-scratch | **13.7× smaller KV cache**, **1.94× faster decode**, **2.08×** lossless self-speculative decode | [code](hydrastream/core/hydrastream_2d.py) |
+| **`HydraStream Warp`** | Compresses multi-pass looped LLM reasoning (`Pass 4 → 2`) into a tiny plug-in + 2-bit `.hstream` container | **4.16 MB** (`668–953 KB` `.hstream`) | **1.56×–1.90×** physical speedup on `Ouro-2.6B` matching Pass-4 quality (**75.0%**); `.hstream` shrinks cartridges **6.8–7.2×** (10–17 ms GPU unpack) | [warp](hydrastream/cartridges/warp.py) · [hstream](hydrastream/format/hstream.py) |
+| **`HydraStream-2D`** *(In Research)* | Next-generation native architecture *(details under active R&D)* | — | *In research — coming in a future release* | — |
 
 ---
 
@@ -186,12 +187,11 @@ Enables small frozen local LLMs (`1.5B–7B`) to fire concurrent non-blocking to
 </details>
 
 <details>
-<summary><strong>4. Research Pillars: HydraStream-2D, TALA, Cross-Model Transplant, TTT-RSI & Warp</strong></summary>
+<summary><strong>4. Research Pillars: Cross-Model Transplant, TTT-RSI, Warp & Active R&D</strong></summary>
 
 | Pillar | Module | Headline Verified Result | Repro |
 | :--- | :--- | :--- | :--- |
-| **TALA on Looped Swarm** | `TALACausalSelfAttn` + fused-`bmm` absorption | **13.71× smaller KV cache** (462 MB vs 6.34 GB @ bs=64, L=2048), **−5.82 PPL** (T=4 k=2) & **−11.41 PPL** (T=1 k=0 draft), **1.94× faster decode** (984.7 vs 507.3 tok/s) | [ab](scripts/modal_tala_hydrastream_ab.py), [decode](scripts/modal_tala_decode_bench.py) |
-| **2D Elastic Swarm** | `HydraStream2DModel` + 1D Depth Curriculum + Cooldown KL | Beats Looped MatFormer **9/9 cells**; Curriculum **1.75× faster** & **−31.3 PPL** vs flat T=4; lossless `Beam-Tree` self-speculative decode **2.08×** (4.27 tok/v, 0 extra weights) | [curriculum](hydrastream/core/curriculum.py) |
+| **HydraStream-2D** | Next-gen native architecture | *In active research — architecture details & scale-up benchmarks withheld until publication* | — |
 | **Zero-Train Cross-Model Transplant** | `DirectKVBank` + Orthogonal Procrustes (*Plato's Key*) | **0 grad steps on target LLM:** Qwen2.5-1.5B → SmolLM2-1.7B hits **79.4% full-vocab** (Base 0.94%); **3-LLM Transitive Bus** (Qwen → SmolLM2 → TinyLlama) hits **100% Entity Top-1** & **83.8% restr. / 63.1% full-vocab**; GSM8K skill lifts Qwen2.5-0.5B **32.5% → 40.8%** (p=0.0213) | [toy_w2w](scripts/toy_weight_translator.py), [toy_bus](scripts/toy_universal_bus.py) |
 | **Vault v1 & Multi-Vault** | Interleaved `SharpKVMemoryBank` (7.38 MB) + 12 KB Soft Router | Trained **only on 1-hop atomic facts** on frozen Ouro-2.6B: **100%** 1-hop, **100%** 2-hop, **66.7%** 2-entity sum, **87.5%** 3-hop (**nearly 2× Oracle-RAG 45.8%**) | [vault](hydrastream/cartridges/vault.py), [router](hydrastream/routers/token_gate.py) |
 | **Label-Free TTT-RSI** | Shared-Read GRPO (0.000000 ref diff, 1.94× less VRAM) | **0 labels, 0 verifier:** Qwen2.5-3B GSM8K **27.5% → 67.5%** (+40 pts in 10.2 s, 4.53× faster than maj@8); Ouro-2.6B MATH-500 **8.8% → 31.25%** & MBPP **70% → 75%**; Llama-3.2-3B MATH-500 **25.0% → 31.25%** | [ttt_rsi](hydrastream/cartridges/ttt_rsi.py) |
@@ -208,8 +208,6 @@ HydraStream builds on and compares against several published techniques and benc
 - **SafeTensors** ([Hugging Face `safetensors`](https://github.com/huggingface/safetensors)) — Memory-safe, zero-pickle tensor format that prevents arbitrary code execution when loading weights.
 - **KIVI** ([Liu et al., ICML 2024](https://arxiv.org/abs/2402.02750)) — Tuning-free asymmetric KV-cache quantization (per-channel Keys, per-token Values) used inside `IndexKV`.
 - **Attention Sinks / StreamingLLM** ([Xiao et al., ICLR 2024](https://arxiv.org/abs/2309.17453)) — Keeping the first few tokens ("sinks") in FP16 so compressed/sliding KV caches stay stable.
-- **TALA** (`arXiv:2611.39694`) — Latent KV-cache compression attention adapted into `HydraStream-2D` (`TALACausalSelfAttn`) for `13.7×` smaller KV caches.
-- **MatFormer** ([Kudugunta et al., NeurIPS 2023](https://arxiv.org/abs/2310.07707)) — Nested elastic-width transformer architecture used as our matched-compute baseline.
 - **GRPO** ([Shao et al., DeepSeekMath 2024](https://arxiv.org/abs/2402.03300)) — Group Relative Policy Optimization (critic-free RL) adapted into our Shared-Read `TTT-RSI` loop.
 - **Random Fourier Features / Bochner RFF** (Rahimi & Recht, NeurIPS 2007) — Closed-form kernel feature maps used in `LifelongRFFSleep` for replay-free continual memory consolidation.
 - **HyperLogLog** (Flajolet et al., 2007) — Classic `O(1)`-memory algorithm for counting distinct items in a stream (`Vault v2` Layer 3).
@@ -226,7 +224,7 @@ See [SECURITY.md](SECURITY.md): all public cartridges serialize via **SafeTensor
 
 ```text
 hydrastream/
-├── core/         # HydraStream-2D, Swarm, TALA attention, 1D depth curriculum
+├── core/         # Core research modules (in active R&D)
 ├── cartridges/   # IndexKV, Vault v1/v2, LifelongRFFSleep, AsyncTool, Warp, TTT-RSI, W2W
 ├── routers/      # Token-level & pass-1 cartridge routers
 └── format/       # Binary .hstream container (FP16 & 2-bit)
