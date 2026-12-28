@@ -1,38 +1,40 @@
 # HydraStream
 
 [![CI & Security Guard](https://github.com/krexito/hydrastream/actions/workflows/ci.yml/badge.svg)](https://github.com/krexito/hydrastream/actions/workflows/ci.yml)
-[![Preprint DOI](https://img.shields.io/badge/Zenodo_Preprint-10.5281%2Fzenodo.25014349-blue)](https://zenodo.org/records/25014349)
+[![Preprint 1 DOI](https://img.shields.io/badge/Zenodo_Cartridges-10.5281%2Fzenodo.25014349-blue)](https://zenodo.org/records/25014349)
+[![Preprint 2 DOI](https://img.shields.io/badge/Zenodo_IndexKV_%26_Sleep-10.5281%2Fzenodo.25181020-blue)](https://zenodo.org/records/25181020)
 [![Zero Pickle](https://img.shields.io/badge/Serialization-SafeTensors_Only-brightgreen)](SECURITY.md)
 
-**Plug-and-play memory, skills, and parallel tool-calling for LLMs — in a few megabytes, with zero base-model drift when unplugged.**
+**0-training dense KV-cache compression, `1M`-token external memory, replay-free sleep consolidation, and hot-pluggable neural cartridges for frozen LLMs — SafeTensors-only, zero base-model drift when unplugged.**
 
 **Author:** Ulises Cardella ([@krexillo](https://x.com/krexillo) · [github.com/krexito](https://github.com/krexito))  
-**Preprint:** *HydraStream Cartridges* — [zenodo.org/records/25014349](https://zenodo.org/records/25014349)  
+**Preprints:** [HydraStream Cartridges (`10.5281/zenodo.25014349`)](https://zenodo.org/records/25014349) · [IndexKV & LifelongRFFSleep (`10.5281/zenodo.25181020`)](https://zenodo.org/records/25181020)  
 **License:** Non-Commercial Research License — see [LICENSE](LICENSE) *(commercial licensing available on request)*.
 
 ---
 
-## Why HydraStream?
+## Verified Highlights (10-Second Scan)
 
-Fine-tuning a model or stuffing 1M tokens into a prompt is slow, expensive, and fragile. HydraStream packages capabilities into tiny, hot-pluggable **cartridges** (`.safetensors` files, typically **1–7 MB**) that attach to a frozen HuggingFace model:
+Every headline result below was measured on GPU against matched baselines with **zero base-model drift when unplugged (`0.000000` diff)** and **100% SafeTensors serialization (zero `pickle`, zero `weights_only=False`, CI-enforced)**:
 
-- **1M-token memory on a single GPU:** Compress a 1M-token document into a **1–5 MB** index and query it with flat VRAM — no retraining required.
-- **Tiny plug-in skills (`< 4 MB`):** Add parallel async tool-calling or private factual memory without modifying base weights.
-- **Bit-exact unplugging (`0.000000` diff):** Unload a cartridge and the base model returns to its exact untouched outputs.
-- **Safe by default:** 100% **SafeTensors** serialization (zero `pickle`, zero `weights_only=False`, CI-enforced).
+- **0-Training `100%` Dense KV-Cache Compression (`hydrastream-kv-comp`, `v0.5.0`):** Drop-in `transformers.Cache` (`5s` closed-form calibration, zero token eviction, zero weight patching). At **`4.09×` GQA (`20.4×` MHA)** on `Qwen2.5-14B-Instruct-1M`, it holds **`85.4%`** vs `89.6%` BF16 on `NVIDIA RULER-32K` (`95.3%` retention) and scores **`24.4`** vs `17.4` BF16 F1 on `THUDM/LongBench` (**`+7.0`** over uncompressed BF16). On `Qwen2.5-7B-Instruct` (`4.04×`), it scores **`72.9%`** `RULER-32K` where textbook `KIVI-4b` (`3.56×`) collapses to **`6.2%`**, while preserving `JSON-16K` (`100%`), `MBPP` (`56%`), `MMLU` (`66.7%`), and `ARC-C` (`90%`).
+- **`1M`-Token External Document QA in `1–5 MB` (`IndexKV`, `v0.4.0`):** Zero-training SafeTensors index hitting **`50.0%`** on `LongBench-v2` (`538.5K` avg, `Qwen2.5-14B`, `2×` blind baseline), **`85.0%`** on `RULER-SQuAD 1M`, **`93.8%`** on `RULER-VT 3-Hop 1M`, and **`75.0%`** on zero-keyword `NoLiMa 128K`.
+- **Replay-Free Lifelong Consolidation (`LifelongRFFSleep` & `Vault v2`):** Consolidates **`100` nights / `5,000` facts** with **`92.9%`** recall, **`0` replay**, and **`+0.0000`** prose PPL drift (`24.8 KB / 1K` facts), plus **`100%`** cross-night 2-hop and **`93.8%`** 3-hop recall; `Vault v2` hits **`100%`** recall over `1,048,576` unique WikiText-103 tokens on a single L4 (`7.8 GB` VRAM).
+- **O(1) `2.5-bpw` Lexical Memory (`HydraVault v3`, `v0.4.2`):** `6.4×` smaller than BF16 Engram, beating equal-size BF16 Engram by **`-0.598` PPL** and tying a `4.26×` larger BF16 table, with **`100%`** exact / **`90.6%`** paraphrase Zero-SGD hot-plug.
+- **Tiny Plug-In Skills (`< 5 MB`):** `AsyncTool` (`3.31 MB`) lifts frozen `Qwen2.5-1.5B` from **`0% → 100% (24/24)`** valid parallel async tool calls in `31.7 s` on L4; `HydraStream Warp` (`4.16 MB`, `668–953 KB` `.hstream`) gives **`1.56×–1.90×`** physical speedup on looped `Ouro-2.6B` (`Pass 4 → 2`, matching Pass-4 `75.0%`).
 
 ---
 
 ## What's Inside (Pick What You Need)
 
-| Module | What it does (in plain English) | Typical Size | Headline Result (GPU-verified) | Code |
+| Module | What it does (plain English) | Typical Size | Verified GPU Result | Code / Repro |
 | :--- | :--- | :---: | :--- | :--- |
-| **`hydrastream-kv-comp`** (`v0.5.0`) | **100% DENSE** real KV-cache compression (`INT4` / `FP8` + `W_hot=512`) for frozen LLMs — 0 training, 5s calibration, zero sparse token dropping | **~48 MB** calibrator (`.safetensors`) | **`4.09×` GQA (`20.4×` MHA)** on `Qwen2.5-14B-1M`: **85.4%** RULER-32K (`95.3%` BF16), **24.4** LongBench (**+7.0** over BF16!); **`11.8×`** vs `KIVI-4b` on `7B` | [code](hydrastream/kv_compress.py) · [demo](examples/quickstart_kv_compress.py) |
-| **`IndexKV`** (`v0.4.0`) | Gives any frozen LLM 1M-token document QA without retraining or huge KV VRAM | **1–5 MB** | **50.0%** LongBench-v2 (538K, `Qwen2.5-14B`, 2× baseline), **85.0%** RULER-SQuAD 1M, **93.8%** 3-hop 1M | [code](hydrastream/cartridges/one_million_context.py) |
-| **`HydraVault v3`** (`v0.4.2`) | O(1) 2.5-bpw lexical memory (6.4× smaller than BF16 Engram) + anisotropy-calibrated Spherical IVF Zero-SGD hot-plug | **25–38 MB** | **-0.598 PPL** vs equal-size BF16 Engram; ties **4.26× larger** BF16 Engram (`+1.4` HS, `+0.0009` disk reload); **100%** exact / **90.6%** paraphrase hot-plug | [code](hydrastream/cartridges/vault_v3.py) · [demo](scripts/demo_hydravault_v3.py) |
-| **`Vault v2`** (`v0.3.0`) | Persistent 1M-slot memory that can consolidate facts into permanent weights offline | **25 KB–66 MB** | **100%** recall @ 1M unique WikiText-103 tokens on L4 (`7.8 GB` VRAM); **100%** recall after clearing memory | [code](hydrastream/cartridges/vault_v2.py) · [repro](scripts/repro_vault_v2_public.py) |
-| **`AsyncTool`** (`v0.4.1`) | Teaches small frozen LLMs (1.5B–7B) to run parallel, non-blocking tool calls | **3.31 MB** | **0% → 100% (24/24)** valid async parallel fan-out on `Qwen2.5-1.5B` in 31.7 s on L4 | [code](hydrastream/cartridges/async_tools.py) · [repro](scripts/kaggle_async_tool_cartridge_qwen15b.py) |
-| **`HydraStream Warp`** | Compresses multi-pass looped LLM reasoning (`Pass 4 → 2`) into a tiny plug-in + 2-bit `.hstream` container | **4.16 MB** (`668–953 KB` `.hstream`) | **1.56×–1.90×** physical speedup on `Ouro-2.6B` matching Pass-4 quality (**75.0%**); `.hstream` shrinks cartridges **6.8–7.2×** (10–17 ms GPU unpack) | [warp](hydrastream/cartridges/warp.py) · [hstream](hydrastream/format/hstream.py) |
+| **`hydrastream-kv-comp`** (`v0.5.0`) | **100% DENSE** real KV-cache compression (`INT4-g32` / `FP8` + `W_hot=512`) for frozen LLMs — `0` training, `5s` calibration, zero token dropping | **~48 MB** calibrator (`.safetensors`) | **`4.09×` GQA (`20.4×` MHA)** on `Qwen2.5-14B-1M`: **`85.4%`** `RULER-32K` (`95.3%` BF16), **`24.4`** `LongBench` (**`+7.0`** vs BF16); **`72.9%` vs `6.2%` `KIVI-4b`** on `7B` | [code](hydrastream/kv_compress.py) · [demo](examples/quickstart_kv_compress.py) |
+| **`IndexKV`** (`v0.4.0`) | Gives any frozen LLM `1M`-token document QA without retraining or huge KV VRAM | **1–5 MB** | **`50.0%`** `LongBench-v2` (`538K`, `14B`, `2×` baseline), **`85.0%`** `RULER-SQuAD 1M`, **`93.8%`** `3-Hop 1M`, **`75.0%`** `NoLiMa 128K` | [code](hydrastream/cartridges/one_million_context.py) |
+| **`HydraVault v3`** (`v0.4.2`) | O(1) `2.5-bpw` lexical memory (`6.4×` smaller than BF16 Engram) + anisotropy-calibrated Spherical IVF Zero-SGD hot-plug | **25–38 MB** | **`-0.598` PPL** vs equal-size BF16 Engram; ties **`4.26×` larger** BF16 Engram; **`100%`** exact / **`90.6%`** paraphrase hot-plug | [code](hydrastream/cartridges/vault_v3.py) · [demo](scripts/demo_hydravault_v3.py) |
+| **`Vault v2` & `LifelongRFFSleep`** (`v0.3.0`) | Persistent `1M`-slot 2-bit memory + closed-form replay-free offline sleep consolidation | **25 KB–66 MB** | **`100%`** recall @ `1M` WikiText-103 (`7.8 GB` VRAM); **`92.9%`** across `100` replay-free nights (`+0.0000` dPPL, `24.8 KB / 1K` facts) | [vault](hydrastream/cartridges/vault_v2.py) · [sleep](hydrastream/cartridges/lifelong_sleep.py) · [repro](scripts/repro_vault_v2_public.py) |
+| **`AsyncTool`** (`v0.4.1`) | Teaches small frozen LLMs (`1.5B–7B`) to run parallel, non-blocking tool calls | **3.31 MB** | **`0% → 100% (24/24)`** valid async parallel fan-out on `Qwen2.5-1.5B` in `31.7 s` on L4 | [code](hydrastream/cartridges/async_tools.py) · [repro](scripts/kaggle_async_tool_cartridge_qwen15b.py) |
+| **`HydraStream Warp`** | Compresses multi-pass looped LLM reasoning (`Pass 4 → 2`) into a tiny plug-in + 2-bit `.hstream` container | **4.16 MB** (`668–953 KB` `.hstream`) | **`1.56×–1.90×`** physical speedup on `Ouro-2.6B` matching Pass-4 quality (**`75.0%`**); `.hstream` shrinks cartridges **`6.8–7.2×`** (`10–17 ms` GPU unpack) | [warp](hydrastream/cartridges/warp.py) · [hstream](hydrastream/format/hstream.py) |
 | **`HydraStream-2D`** *(In Research)* | Next-generation native architecture *(details under active R&D)* | — | *In research — coming in a future release* | — |
 
 ---
@@ -201,17 +203,17 @@ Enables small frozen local LLMs (`1.5B–7B`) to fire concurrent non-blocking to
 
 ---
 
-## Glossary & Credits (External Methods We Build On)
+## Glossary & Credits (External Methods Built Upon)
 
-HydraStream builds on and compares against several published techniques and benchmarks from the open ML community. Plain-English meanings and original credits:
+HydraStream builds on and compares against published techniques and benchmarks from the open ML community:
 
 - **SafeTensors** ([Hugging Face `safetensors`](https://github.com/huggingface/safetensors)) — Memory-safe, zero-pickle tensor format that prevents arbitrary code execution when loading weights.
-- **KIVI** ([Liu et al., ICML 2024](https://arxiv.org/abs/2402.02750)) — Tuning-free asymmetric KV-cache quantization (per-channel Keys, per-token Values) used inside `IndexKV`.
+- **KIVI** ([Liu et al., ICML 2024](https://arxiv.org/abs/2402.02750)) — Tuning-free asymmetric KV-cache quantization (per-channel Keys, per-token Values) used as a baseline and inside `IndexKV`.
 - **Attention Sinks / StreamingLLM** ([Xiao et al., ICLR 2024](https://arxiv.org/abs/2309.17453)) — Keeping the first few tokens ("sinks") in FP16 so compressed/sliding KV caches stay stable.
-- **GRPO** ([Shao et al., DeepSeekMath 2024](https://arxiv.org/abs/2402.03300)) — Group Relative Policy Optimization (critic-free RL) adapted into our Shared-Read `TTT-RSI` loop.
+- **GRPO** ([Shao et al., DeepSeekMath 2024](https://arxiv.org/abs/2402.03300)) — Group Relative Policy Optimization (critic-free RL) adapted into the Shared-Read `TTT-RSI` loop.
 - **Random Fourier Features / Bochner RFF** (Rahimi & Recht, NeurIPS 2007) — Closed-form kernel feature maps used in `LifelongRFFSleep` for replay-free continual memory consolidation.
 - **HyperLogLog** (Flajolet et al., 2007) — Classic `O(1)`-memory algorithm for counting distinct items in a stream (`Vault v2` Layer 3).
-- **Orthogonal Procrustes & Platonic Representations** (Schönemann, 1966; [Huh et al., ICML 2024](https://arxiv.org/abs/2405.07987)) — Orthogonal subspace alignment motivating our zero-train cross-model cartridge translator (*Plato's Key*).
+- **Orthogonal Procrustes & Platonic Representations** (Schönemann, 1966; [Huh et al., ICML 2024](https://arxiv.org/abs/2405.07987)) — Orthogonal subspace alignment motivating the zero-train cross-model cartridge translator (*Plato's Key*).
 - **External Benchmarks:** **LongBench / LongBench-v2** ([THUDM/LongBench](https://github.com/THUDM/LongBench)), **RULER** ([Hsieh et al., 2024](https://arxiv.org/abs/2404.06654)), **NoLiMa** ([Modarressi et al., 2025](https://arxiv.org/abs/2502.05167)), and **BABILong** ([Kuratov et al., NeurIPS 2024](https://arxiv.org/abs/2406.10149)).
 
 ---
@@ -224,18 +226,20 @@ See [SECURITY.md](SECURITY.md): all public cartridges serialize via **SafeTensor
 
 ```text
 hydrastream/
-├── core/         # Core research modules (in active R&D)
-├── cartridges/   # IndexKV, Vault v1/v2, LifelongRFFSleep, AsyncTool, Warp, TTT-RSI, W2W
-├── routers/      # Token-level & pass-1 cartridge routers
-└── format/       # Binary .hstream container (FP16 & 2-bit)
-tests/            # Fast CPU test suite (CI-verified)
-scripts/          # Standalone zero-pickle reproductions, CPU toy proofs & GPU benchmarks
-docs/             # Full empirical findings table, GPU & training runbooks
+├── kv_compress.py  # 4x 100% dense KV-cache compression (0 training, v0.5.0)
+├── core/           # Core research modules (in active R&D)
+├── cartridges/     # IndexKV, Vault v1/v2/v3, LifelongRFFSleep, AsyncTool, Warp, TTT-RSI, W2W
+├── routers/        # Token-level & pass-1 cartridge routers
+└── format/         # Binary .hstream container (FP16 & 2-bit)
+tests/              # Fast CPU test suite (CI-verified)
+examples/           # Ready-to-run quickstarts
+scripts/            # Standalone zero-pickle reproductions, CPU toy proofs & GPU benchmarks
+docs/               # Full empirical findings table, GPU & training runbooks
 ```
 
 ## Citation
 
-If you build upon or reference this work, please cite our preprint ([Zenodo DOI `10.5281/zenodo.25014349`](https://zenodo.org/records/25014349)) or [CITATION.cff](CITATION.cff):
+If you build upon or reference this work, please cite the relevant Zenodo preprint ([`10.5281/zenodo.25014349`](https://zenodo.org/records/25014349) or [`10.5281/zenodo.25181020`](https://zenodo.org/records/25181020)) or [CITATION.cff](CITATION.cff):
 
 ```bibtex
 @misc{cardella2026hydrastream,
@@ -244,5 +248,13 @@ If you build upon or reference this work, please cite our preprint ([Zenodo DOI 
   year         = {2026},
   doi          = {10.5281/zenodo.25014349},
   url          = {https://zenodo.org/records/25014349}
+}
+
+@misc{cardella2026indexkv,
+  author       = {Cardella, Ulises},
+  title        = {HydraStream-IndexKV and LifelongRFFSleep: Million-Token External Memory and Replay-Free Sleep Consolidation for Frozen LLMs},
+  year         = {2026},
+  doi          = {10.5281/zenodo.25181020},
+  url          = {https://zenodo.org/records/25181020}
 }
 ```
