@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hydrastream-kv-comp"
+version = "2.0.0b3"
+description = "Document-adaptive KV cache compression for PyTorch and Hugging Face decoders"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "LicenseRef-HydraStream-NonCommercial"
+license-files = ["LICENSE"]
+authors = [{name = "Ulises Cardella"}]
+dependencies = [
+  "torch>=2.5.1,<3",
+  "transformers>=5.27.1,<5.40",
+  "safetensors>=0.4.5,<1",
+  "filelock>=3.13,<5",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[project.scripts]
+hydrastream-kv-check = "hydrastream_kv_comp.smoke:main"
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["hydrastream_kv_comp", "hydrastream_kv_comp.kernels"]
+namespaces = false
+
+[tool.setuptools.package-data]
+"hydrastream_kv_comp.kernels" = ["dynamic_kv_attn_cuda.cu"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"

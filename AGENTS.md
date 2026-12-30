@@ -39,4 +39,3 @@ Keep this file compact and cache-stable; consult `docs/` on demand rather than d
 - **Prior findings & benchmark tables:** `docs/PRIOR_FINDINGS.md`
 - **GPU / Modal / Colab runbook:** `docs/gpu_runbook.md`
 - **Training & optimization runbook:** `docs/training_runbook.md`
-- **Origin lab repository:** `C:\Users\Krex\Documents\WEIGHT-SPACE-INDEX` (archived research history)

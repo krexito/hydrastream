@@ -1,5 +1,7 @@
 # HydraStream
 
+**Testing KV cache compression?** [Install the standalone KV-Comp 2.0.0b3 beta](addons/kv-comp/README.md) for Qwen testing, known limitations and benchmark guidance. The v0.5.0 results below describe the previous implementation.
+
 [![CI & Security Guard](https://github.com/krexito/hydrastream/actions/workflows/ci.yml/badge.svg)](https://github.com/krexito/hydrastream/actions/workflows/ci.yml)
 [![Preprint 1 DOI](https://img.shields.io/badge/Zenodo_Cartridges-10.5281%2Fzenodo.25014349-blue)](https://zenodo.org/records/25014349)
 [![Preprint 2 DOI](https://img.shields.io/badge/Zenodo_IndexKV_%26_Sleep-10.5281%2Fzenodo.25181020-blue)](https://zenodo.org/records/25181020)

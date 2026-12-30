@@ -1,0 +1,3 @@
+include CITATION.cff
+include examples/quickstart.py
+recursive-include tests *.py

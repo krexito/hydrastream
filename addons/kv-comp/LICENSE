@@ -1,0 +1,34 @@
+HydraStream Non-Commercial Research License
+
+Copyright (c) 2026 Ulises Cardella (@krexillo)
+All rights reserved.
+
+1. Permitted Non-Commercial Use
+Permission is hereby granted, free of charge, to any individual or academic/research
+institution to view, download, run, test, modify, and reproduce this software and
+associated documentation files (the "Software") strictly for personal, educational,
+evaluation, and non-commercial research purposes, provided that the copyright notice
+above and this license notice are retained in all copies or substantial portions of
+the Software.
+
+2. Commercial Use Restriction
+Any commercial use of the Software—including, without limitation, incorporating the
+Software or its derivative works into commercial products, paid APIs, hosted services,
+commercial model training pipelines, or revenue-generating deployments—is strictly
+prohibited without prior written permission and a separate commercial license from
+the copyright holder.
+
+3. Attribution
+Academic publications, blog posts, benchmarks, and derivative research works using
+or building upon this Software must provide clear attribution to Ulises Cardella
+(@krexillo) and reference the HydraStream repository (see CITATION.cff).
+
+4. No Warranty
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHOR OR COPYRIGHT
+HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM, OUT OF,
+OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+For commercial licensing inquiries, contact Ulises Cardella (@krexillo on X /
+https://github.com/krexito/hydrastream).
