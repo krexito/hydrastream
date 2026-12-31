@@ -10,6 +10,7 @@ repository-code: "https://github.com/krexito/hydrastream"
 url: "https://github.com/krexito/hydrastream"
 version: "0.1.0"
 date-released: "2026-12-04"
+license: AGPL-3.0-or-later
 license-url: "https://github.com/krexito/hydrastream/blob/main/LICENSE"
 keywords:
   - looped-transformers

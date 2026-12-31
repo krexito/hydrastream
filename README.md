@@ -6,12 +6,13 @@
 [![Preprint 1 DOI](https://img.shields.io/badge/Zenodo_Cartridges-10.5281%2Fzenodo.25014349-blue)](https://zenodo.org/records/25014349)
 [![Preprint 2 DOI](https://img.shields.io/badge/Zenodo_IndexKV_%26_Sleep-10.5281%2Fzenodo.25181020-blue)](https://zenodo.org/records/25181020)
 [![Zero Pickle](https://img.shields.io/badge/Serialization-SafeTensors_Only-brightgreen)](SECURITY.md)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 
 **0-training dense KV-cache compression, `1M`-token external memory, replay-free sleep consolidation, and hot-pluggable neural cartridges for frozen LLMs — SafeTensors-only, zero base-model drift when unplugged.**
 
 **Author:** Ulises Cardella ([@krexillo](https://x.com/krexillo) · [github.com/krexito](https://github.com/krexito))  
 **Preprints:** [HydraStream Cartridges (`10.5281/zenodo.25014349`)](https://zenodo.org/records/25014349) · [IndexKV & LifelongRFFSleep (`10.5281/zenodo.25181020`)](https://zenodo.org/records/25181020)  
-**License:** Non-Commercial Research License — see [LICENSE](LICENSE) *(commercial licensing available on request)*.
+**License:** [GNU AGPLv3](LICENSE) *(OSI-approved open-source; commercial dual-licensing available on request)*.
 
 ---
 
