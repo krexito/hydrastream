@@ -107,13 +107,23 @@ def test_error_resilience_and_disjoint_ood_dataset() -> None:
     trace = asyncio.run(rt.run("User: Test errors.\nAssistant: ", fake_model))
     assert trace.final_response == "Recovered cleanly: 42"
 
-    ds_id = generate_async_tool_dataset(n_samples=16, seed=7, ood_tools=False)
-    ds_ood = generate_async_tool_dataset(n_samples=16, seed=9, ood_tools=True)
-    assert {r["pattern"] for r in ds_id} == {"parallel_ooo", "race_and_cancel", "fanout_3way", "error_recovery"}
-    id_tools = {t for r in ds_id for t in r["tool_names"]}
+    ds_train = generate_async_tool_dataset(n_samples=256, seed=42, ood_tools=False, split="train")
+    ds_eval_id = generate_async_tool_dataset(n_samples=32, seed=999, ood_tools=False, split="eval_id")
+    ds_ood = generate_async_tool_dataset(n_samples=32, seed=1001, ood_tools=True)
+    assert {r["pattern"] for r in ds_train} == {"parallel_ooo", "race_and_cancel", "fanout_3way", "error_recovery"}
+    assert {r["pattern"] for r in ds_eval_id} == {"parallel_ooo", "race_and_cancel", "fanout_3way", "error_recovery"}
+    train_tools = {t for r in ds_train for t in r["tool_names"]}
+    eval_id_tools = {t for r in ds_eval_id for t in r["tool_names"]}
     ood_tools = {t for r in ds_ood for t in r["tool_names"]}
-    assert id_tools.isdisjoint(ood_tools)
-    for row in ds_id + ds_ood:
+    assert train_tools == eval_id_tools
+    assert train_tools.isdisjoint(ood_tools)
+    train_prompts = {r["prompt"] for r in ds_train}
+    eval_id_prompts = {r["prompt"] for r in ds_eval_id}
+    ood_prompts = {r["prompt"] for r in ds_ood}
+    assert train_prompts.isdisjoint(eval_id_prompts)
+    assert train_prompts.isdisjoint(ood_prompts)
+    assert eval_id_prompts.isdisjoint(ood_prompts)
+    for row in ds_train[:16] + ds_eval_id + ds_ood:
         acts = parse_async_actions(row["completion"])
         assert any(a.kind == "spawn" for a in acts) and any(a.kind == "wait" for a in acts)
 

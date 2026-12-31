@@ -104,8 +104,12 @@ def run_smoke_cpu(out_dir: Path, log: Any) -> None:
     assert loaded.size_mb() == cart.size_mb()
     loaded.remove_hooks()
 
-    ds_id = generate_async_tool_dataset(n_samples=8, seed=42, ood_tools=False)
-    ds_ood = generate_async_tool_dataset(n_samples=8, seed=999, ood_tools=True)
+    ds_train = generate_async_tool_dataset(n_samples=32, seed=42, ood_tools=False, split="train")
+    ds_id = generate_async_tool_dataset(n_samples=8, seed=999, ood_tools=False, split="eval_id")
+    ds_ood = generate_async_tool_dataset(n_samples=8, seed=1001, ood_tools=True)
+    assert {r["prompt"] for r in ds_train}.isdisjoint({r["prompt"] for r in ds_id})
+    assert {r["prompt"] for r in ds_train}.isdisjoint({r["prompt"] for r in ds_ood})
+    assert {r["prompt"] for r in ds_id}.isdisjoint({r["prompt"] for r in ds_ood})
     id_names = {n for r in ds_id for n in r["tool_names"]}
     ood_names = {n for r in ds_ood for n in r["tool_names"]}
     assert id_names.isdisjoint(ood_names), f"OOD tool overlap: {id_names & ood_names}"
@@ -151,9 +155,15 @@ def main() -> None:
     cart = AsyncToolCartridge(base, n_hook_layers=args.n_hook_layers, rank=args.rank).to(dev)
     log(f"  Attached AsyncToolCartridge ({cart.size_mb():.2f} MB, rank={args.rank}, layers={cart.hook_layer_indices})")
 
-    train_data = generate_async_tool_dataset(n_samples=256, seed=42, ood_tools=False)
-    eval_id = generate_async_tool_dataset(n_samples=args.n_eval, seed=999, ood_tools=False)
+    train_data = generate_async_tool_dataset(n_samples=256, seed=42, ood_tools=False, split="train")
+    eval_id = generate_async_tool_dataset(n_samples=args.n_eval, seed=999, ood_tools=False, split="eval_id")
     eval_ood = generate_async_tool_dataset(n_samples=args.n_eval, seed=1001, ood_tools=True)
+    train_prompts = {r["prompt"] for r in train_data}
+    eval_id_prompts = {r["prompt"] for r in eval_id}
+    eval_ood_prompts = {r["prompt"] for r in eval_ood}
+    assert train_prompts.isdisjoint(eval_id_prompts), "train_data and eval_id prompts must be 100% disjoint!"
+    assert train_prompts.isdisjoint(eval_ood_prompts), "train_data and eval_ood prompts must be 100% disjoint!"
+    assert eval_id_prompts.isdisjoint(eval_ood_prompts), "eval_id and eval_ood prompts must be 100% disjoint!"
 
     def eval_split(tag: str, dataset: list[dict[str, Any]], enabled: bool) -> dict[str, Any]:
         cart.enabled = enabled

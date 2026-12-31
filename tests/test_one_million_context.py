@@ -367,3 +367,19 @@ def test_generate_true_kv_multimodal_wrapper_and_autobit_cal() -> None:
     )
     assert gen.shape == (1, 5)
     assert stats["active_kv_tokens"] > 0
+
+    # 1D `query_ids` (`[T]`) must auto-unsqueeze cleanly and match 2D `[1, T]` bit-for-bit
+    q_ids_1d = q_ids.squeeze(0)
+    gen_1d, stats_1d = cart.generate_true_kv(
+        base,
+        q_ids_1d,
+        idx,
+        max_new_tokens=5,
+        layer_bits=sched,
+        query_sem=q_sem,
+        chat_prefix_ids=torch.tensor([201, 202], dtype=torch.long),
+        use_streaming=True,
+    )
+    assert torch.equal(gen, gen_1d)
+    assert stats_1d["top_spans"] == stats["top_spans"]
+    assert torch.equal(cart.extract_early(base, q_ids), cart.extract_early(base, q_ids_1d))

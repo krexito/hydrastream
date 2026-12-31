@@ -851,7 +851,9 @@ class OneMillionContextCartridge(nn.Module):
 
     @torch.no_grad()
     def extract_early(self, base_model: nn.Module, token_ids: torch.Tensor) -> torch.Tensor:
-        """Streams `token_ids` `(1, L)` through ONLY layers `0..read_layer-1` in `W`-token chunks (`O(1)` KV!)."""
+        """Streams `token_ids` `(1, L)` or `(L,)` through ONLY layers `0..read_layer-1` in `W`-token chunks (`O(1)` KV!)."""
+        if token_ids.ndim == 1:
+            token_ids = token_ids.unsqueeze(0)
         embed_tokens, rotary_emb, layers, _ = _resolve_transformer_core(base_model)
         dev = _get_input_device(base_model)
         w = self.config.window_size
@@ -879,6 +881,8 @@ class OneMillionContextCartridge(nn.Module):
         pad_token_id: int = 0,
     ) -> OneMillionSpanIndex:
         """Indexes up to `1,000,000+` tokens into a compact `OneMillionSpanIndex` using `O(1)` base KV memory."""
+        if token_ids_1d.ndim > 1:
+            token_ids_1d = token_ids_1d.reshape(-1)
         embed_tokens, rotary_emb, layers, _ = _resolve_transformer_core(base_model)
         dev = _get_input_device(base_model)
         w = self.config.window_size
@@ -963,6 +967,8 @@ class OneMillionContextCartridge(nn.Module):
     ) -> tuple[torch.Tensor, dict[str, Any]]:
         """2-stage `1M` search + greedy generation over frozen `base_model` with `O(1)` base KV."""
         self.eval()
+        if query_ids.ndim == 1:
+            query_ids = query_ids.unsqueeze(0)
         h_q = self.extract_early(base_model, query_ids)
         top_spans, cand_toks, search_ms = span_index.search(
             query_ids, h_q.mean(dim=1), top_k=self.config.top_k_spans
@@ -1003,6 +1009,8 @@ class OneMillionContextCartridge(nn.Module):
     ) -> tuple[torch.Tensor, dict[str, Any]]:
         """100% REAL `DynamicCache` (`past_key_values`) generation (`Fast`/`Max` + `Streaming+SurpriseKV` + `KIVI/AutoBit`)."""
         self.eval()
+        if query_ids.ndim == 1:
+            query_ids = query_ids.unsqueeze(0)
         in_dev = _get_input_device(base_model)
         # Skip unnecessary early-layer pass when searching purely via semantic embeddings + IDF
         h_q_mean = (

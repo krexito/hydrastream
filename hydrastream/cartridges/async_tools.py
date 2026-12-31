@@ -366,13 +366,28 @@ class AsyncToolCartridge(nn.Module):
         return cart.to(device=device)
 
 
-def generate_async_tool_dataset(n_samples: int = 32, seed: int = 42, ood_tools: bool = False) -> list[dict[str, Any]]:
-    """Generates clean synthetic SFT/eval trajectories. Set `ood_tools=True` for strictly disjoint unseen tool names!"""
+def generate_async_tool_dataset(
+    n_samples: int = 32, seed: int = 42, ood_tools: bool = False, split: str = "train"
+) -> list[dict[str, Any]]:
+    """Generates clean synthetic SFT/eval trajectories.
+
+    - `ood_tools=False, split="train"`: in-distribution tool names + training entities.
+    - `ood_tools=False, split="eval_id"`: same in-distribution tool names + strictly disjoint held-out entities (0% prompt overlap with `train`).
+    - `ood_tools=True`: strictly disjoint unseen tool names + unseen entities.
+    """
+    if split not in ("train", "eval_id"):
+        raise ValueError(f"Unsupported split={split!r}; expected 'train' or 'eval_id'.")
     rng = random.Random(seed)
-    if not ood_tools:
+    if not ood_tools and split == "train":
         cities = [("Buenos Aires", 24, "sunny"), ("Madrid", 18, "cloudy"), ("Tokyo", 14, "rainy"), ("Seattle", 11, "foggy"), ("Cairo", 31, "clear")]
         stocks = [("NVDA", 142.5), ("AAPL", 228.1), ("MSFT", 419.0), ("GOOG", 189.4), ("AMD", 156.2)]
         files = [("core.py", 312), ("kv_cache.py", 488), ("router.py", 129), ("tests.py", 245)]
+        t_weather, t_p1, t_p2, t_lines = "get_weather", "quote_primary", "quote_backup", "count_lines"
+    elif not ood_tools and split == "eval_id":
+        # Same in-distribution tool names, strictly DISJOINT entities -> 0% prompt overlap with `split="train"`!
+        cities = [("Berlin", 16, "windy"), ("Toronto", 12, "overcast"), ("Sydney", 23, "clear"), ("Dublin", 10, "drizzly"), ("Prague", 15, "partly cloudy")]
+        stocks = [("ORCL", 174.3), ("CRM", 296.5), ("ADBE", 512.0), ("AVGO", 181.7), ("QCOM", 168.9)]
+        files = [("server.py", 418), ("worker.py", 264), ("client.py", 187), ("config.py", 152)]
         t_weather, t_p1, t_p2, t_lines = "get_weather", "quote_primary", "quote_backup", "count_lines"
     else:
         # Strictly DISJOINT tool names & entities never seen during training!
