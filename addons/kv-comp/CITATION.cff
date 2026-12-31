@@ -9,3 +9,4 @@ authors:
 repository-code: "https://github.com/krexito/hydrastream"
 url: "https://github.com/krexito/hydrastream"
 version: "2.0.0b3"
+license: AGPL-3.0-or-later

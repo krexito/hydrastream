@@ -40,4 +40,4 @@ Compare the same frozen BF16 model with its native cache and the beta. Use batch
 - CUDA stability is under evaluation. An intermittent CUDA error has been observed in streaming tests. Report the first failure and exact input length. When testing the experimental full-model graph decoder, do not exceed the token capacity allocated at capture or reuse a captured graph with a different cache.
 - Treat exported SafeTensors caches as sensitive prompt data. Use only trusted inputs and keep cache exports private.
 
-Released under the [HydraStream Non-Commercial Research License](LICENSE).
+Released under the [GNU AGPLv3](LICENSE) *(commercial dual-licensing available on request)*.
